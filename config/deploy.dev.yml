@@ -12,7 +12,7 @@ proxy:
 
 env:
   clear:
-    FRAME_ANCESTORS: "'self' https://kick.com"
+    FRAME_ANCESTORS: "'self' https://kick.com http://localhost:*"
     # Nothing reports to dev: its page posts heartbeats to production's board.
     BEAT_ORIGINS: ""
 

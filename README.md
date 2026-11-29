@@ -367,6 +367,9 @@ Two things the embedding side owns:
   different channel already ends the old session and starts a new one.
 - **Framing.** kick.com's own CSP decides whether the frame loads at all.
   On this side, set `FRAME_ANCESTORS` to pin who may embed the page.
+  The Viewmux web app frames the page the same way (`/<channel>?embed=1`); add its
+  origin to `FRAME_ANCESTORS`. Only the extension bridge (`MOD_PARENT_ORIGIN`) is
+  limited to kick.com, so a plain frame needs nothing else.
 
 Per-viewer settings are stored per-origin, so an embed keeps its own
 `localStorage` and does not inherit settings from a direct visit.
