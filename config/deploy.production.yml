@@ -11,8 +11,8 @@ proxy:
 
 env:
   clear:
-    # Who may frame the chat page: the extension embeds it in kick.com.
-    FRAME_ANCESTORS: "'self' https://kick.com"
+    # Who may frame the chat page: the extension embeds it in kick.com; Viewmux's web app frames it too.
+    FRAME_ANCESTORS: "'self' https://kick.com https://viewmux.anisabdellatif.me https://viewmux-dev.anisabdellatif.me"
     # The dev page reports its heartbeats here, so one board shows both (README, "Two branches, two instances").
     BEAT_ORIGINS: https://dev.betterchat.tech
 
