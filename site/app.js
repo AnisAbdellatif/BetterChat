@@ -36,6 +36,15 @@ BetterChatSettings.ready.then(function () {
   // arrived through an embed.
   const embedMode = ['1', 'true', 'on'].includes((query.get('embed') || '').toLowerCase());
 
+  // The Viewmux web app passes its origin as `parent` so moderation entries
+  // are posted to that exact origin, never '*'; the origin must match the real framing page.
+  const embedParent = embedMode && !overlayMode && window.parent !== window
+    ? BetterChatEmbed.parentOrigin(query.get('parent'), location.ancestorOrigins, document.referrer)
+    : null;
+  function postToEmbedder(type, extra) {
+    if (embedParent) window.parent.postMessage(BetterChatEmbed.envelope(type, extra), embedParent);
+  }
+
   // ---------------------------------------------------------------------
   // Settings (per viewer, kept in localStorage; can be overridden by URL)
   // ---------------------------------------------------------------------
@@ -861,6 +870,7 @@ BetterChatSettings.ready.then(function () {
   // Every row the session has sent, by its id, queued or on screen.
   const rowEls = new Map(); // row id -> element
   const rowIds = new WeakMap(); // element -> row id
+  const rowData = new WeakMap(); // element -> message row, kept only while posting to an embedder
   // The channel as Kick spells it, once the session has resolved it.
   let joinedSlug = null;
 
@@ -961,11 +971,27 @@ BetterChatSettings.ready.then(function () {
         const row = buildRow(op.row);
         rowEls.set(op.row.id, row);
         rowIds.set(row, op.row.id);
+        if (embedParent && op.row.kind === 'message') {
+          rowData.set(row, { username: op.row.username, parts: op.row.parts, deleted: op.row.deleted });
+        }
+        if (embedParent) {
+          const entry = BetterChatEmbed.lineEntry(op.row);
+          if (entry) postToEmbedder('moderation', { entry });
+        }
         appendRow(row);
         return;
       }
       case 'update': {
         const row = rowEls.get(op.id);
+        if (row && embedParent && op.patch.deleted !== undefined) {
+          const data = rowData.get(row);
+          if (data) {
+            if (op.patch.deleted === 'deleted' && data.deleted !== 'deleted') {
+              postToEmbedder('moderation', { entry: BetterChatEmbed.deletedEntry(data) });
+            }
+            data.deleted = op.patch.deleted;
+          }
+        }
         if (row) patchRow(row, op.patch);
         return;
       }
@@ -2645,6 +2671,8 @@ BetterChatSettings.ready.then(function () {
 
   function watch(channelSlug) {
     document.title = `${channelSlug} - BetterChat`;
+    // Tells the embedder this page speaks the protocol, so an older deployment can be told apart by its silence.
+    postToEmbedder('ready', {});
     session.start();
     window.addEventListener('beforeunload', () => session.stop());
   }

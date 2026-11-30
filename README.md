@@ -373,6 +373,7 @@ Two things the embedding side owns:
   `Cross-Origin-Embedder-Policy: credentialless`, so a cross-origin-isolated
   embedder (the Viewmux web build) can frame it. Only the extension bridge (`MOD_PARENT_ORIGIN`) is
   limited to kick.com, so a plain frame needs nothing else.
+  An embedder that passes `&parent=<its origin>` also receives moderation entries over postMessage; see docs/embed-protocol.md.
 
 Per-viewer settings are stored per-origin, so an embed keeps its own
 `localStorage` and does not inherit settings from a direct visit.
