@@ -12,7 +12,7 @@ proxy:
 
 env:
   clear:
-    FRAME_ANCESTORS: "'self' https://kick.com https://viewmux.anisabdellatif.me https://viewmux-dev.anisabdellatif.me http://localhost:*"
+    FRAME_ANCESTORS: "'self' https://kick.com https://viewmux.anisabdellatif.me https://viewmux-dev.anisabdellatif.me http://localhost:* http://127.0.0.1:*"
     # Nothing reports to dev: its page posts heartbeats to production's board.
     BEAT_ORIGINS: ""
 
