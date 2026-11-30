@@ -157,9 +157,9 @@ def test_frame_ancestors_header_is_opt_in(monkeypatch, tmp_path, site):
     app = create_app(Stats(path=None), sample_loop=False)
     with TestClient(app) as c:
         for path in ("/xqc", "/app.js"):
-            assert c.get(path).headers["content-security-policy"] == (
-                "frame-ancestors 'self' https://kick.com"
-            )
+            h = c.get(path).headers
+            assert h["content-security-policy"] == "frame-ancestors 'self' https://kick.com"
+            assert h["cross-origin-resource-policy"] == "cross-origin"
 
 
 def test_service_worker_is_served_at_the_root_scope(monkeypatch):

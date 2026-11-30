@@ -267,8 +267,16 @@ def create_app(stats: Stats | None = None, sample_loop: bool = True, relay: Rela
     # open; set it to pin embedding to the sites meant to do it, e.g.
     # FRAME_ANCESTORS="'self' https://kick.com".
     frame_ancestors = os.environ.get("FRAME_ANCESTORS", "").strip()
+    # CORP lets an embedder that sends COEP (the Viewmux web build, for skwasm)
+    # load the frame; frame-ancestors still decides who may. It does not make
+    # the page itself cross-origin isolated, which nothing here needs.
     frame_headers = (
-        {"Content-Security-Policy": f"frame-ancestors {frame_ancestors}"} if frame_ancestors else {}
+        {
+            "Content-Security-Policy": f"frame-ancestors {frame_ancestors}",
+            "Cross-Origin-Resource-Policy": "cross-origin",
+        }
+        if frame_ancestors
+        else {}
     )
     if frame_ancestors:
         log.info("restricting frame-ancestors to %s", frame_ancestors)
