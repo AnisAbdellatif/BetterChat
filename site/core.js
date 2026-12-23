@@ -725,12 +725,12 @@
     }
 
     // Adds this repeat to the row already there. False when there is no such
-    // row any more - trimmed, removed, faded out - and the caller should send
-    // the message as a row of its own instead.
+    // row any more - trimmed, removed, faded out, or struck through as deleted -
+    // and the caller should send the message as a row of its own instead.
     function countRepeat(key) {
       const id = key ? repeatRows.get(key) : null;
       const record = id ? rowsById.get(id) : null;
-      if (!record) {
+      if (!record || record.deleted) {
         if (key) repeatRows.delete(key);
         return false;
       }
@@ -872,6 +872,12 @@
     const BANNED_CAP = 1000;
     const bannedNow = new Map(); // lowercase username -> expiry, epoch ms
 
+    // A card fetched before the ban or unban says the opposite of what is true.
+    function forgetUserCard(name) {
+      userCardCache.delete(name);
+      kick.forgetUserCard(slug, name);
+    }
+
     function rememberBan(name, ev) {
       let until = Infinity;
       if (!ev.permanent) {
@@ -923,7 +929,10 @@
       const name = (ev.username || '').toLowerCase();
       // Before the showModeration check: whether the line is shown is a display
       // choice, but who is banned decides what a user card offers.
-      if (name) rememberBan(name, ev);
+      if (name) {
+        rememberBan(name, ev);
+        forgetUserCard(name);
+      }
       for (const record of messageRows()) {
         if (record.user === name) markDeleted(record, ev.permanent ? 'banned' : 'timed out');
       }
@@ -937,7 +946,9 @@
     }
 
     function onUserUnbanned(ev) {
-      bannedNow.delete((ev.username || '').toLowerCase());
+      const name = (ev.username || '').toLowerCase();
+      bannedNow.delete(name);
+      forgetUserCard(name);
       if (!settings.showModeration) return;
       const by = ev.by ? [' by ', { user: ev.by }] : [];
       eventLine('mod', '🔓', [{ user: ev.username }, ev.permanent ? ' was unbanned' : "'s timeout was lifted", ...by]);
@@ -1127,14 +1138,15 @@
 
     let liveMessages = 0;
 
-    // The pin and recent messages from Kick's history endpoint: on joining,
-    // and after a reconnect, when a pin may have come or gone unnoticed.
-    async function refreshPinAndHistory(channelId, backfill) {
+    // The pin and recent messages from Kick's history endpoint: on joining, and
+    // each time the feed is confirmed, for what was said (or pinned) while
+    // nobody was listening.
+    async function refreshPinAndHistory(channelId) {
       try {
         const { pinned, messages } = await kick.pinnedAndHistory(channelId);
         if (stopped) return;
         batch(() => {
-          if (backfill) for (const m of messages) if (notSeenBefore(m)) appendMessage(m);
+          for (const m of messages) if (notSeenBefore(m)) appendMessage(m);
           if (pinned) showPin(pinned);
           else clearPin();
         });
@@ -1187,7 +1199,7 @@
       });
 
       // Recent messages + current pin, so the chat isn't empty on open.
-      await refreshPinAndHistory(info.channel_id, true);
+      await refreshPinAndHistory(info.channel_id);
       if (stopped) return;
 
       relay = new Kick.FeedRelay({
@@ -1225,8 +1237,9 @@
               systemLine(rejoin ? `reconnected to ${info.slug}'s chat` : `connected to ${info.slug}'s chat`);
               if (!rejoin && info.live === false) systemLine(`${info.slug} is not live right now - you'll still see chat`);
             }
-            // After a drop, a pin may have changed while nobody was listening.
-            if (rejoin) refreshPinAndHistory(info.channel_id, false);
+            // shortcut: a message arriving during this request shows above the
+            // older ones it brings, hold the feed back if anyone minds
+            refreshPinAndHistory(info.channel_id);
           }
           updateStatus();
         }),

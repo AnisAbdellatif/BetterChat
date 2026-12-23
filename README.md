@@ -257,7 +257,8 @@ the KickPlus extension's moderation and replies.
   then 30 minutes and comes back as a new guest client; the chat feed
   subscribing starts both over. Waits are jittered. Capped by
   `RELAY_MAX_FEEDS` and `RELAY_MAX_CLIENTS` (`/health` reports both counts),
-  and per IP address by `RELAY_MAX_PER_ADDRESS`.
+  and per IP address by `RELAY_MAX_PER_ADDRESS` and
+  `RELAY_MAX_CHATS_PER_ADDRESS`.
 - `betterchat/main.py` - serves `site/` (every unknown path is the chat
   page, real files as-is), takes heartbeats, serves the board, and answers
   `/privacy` with `site/privacy.html`. That route is registered before the
@@ -346,8 +347,9 @@ and the diff is worth reading before it is committed.
 | `FRAME_ANCESTORS` | CSP `frame-ancestors` for the site, e.g. `'self' https://kick.com`. Unset sends no header. |
 | `BEAT_ORIGINS` | Origins allowed to post heartbeats cross-origin, e.g. `https://dev.betterchat.tech`. Unset means same-origin only. |
 | `RELAY_MAX_FEEDS` | Chatrooms the `/realtime` relay holds connections to at once (default 500). |
-| `RELAY_MAX_CLIENTS` | Viewers the relay serves at once (default 5000). Past any of these caps a new socket is closed with 1013 and the page retries. |
+| `RELAY_MAX_CLIENTS` | Viewers the relay serves at once (default 1000). One process sends every message to every viewer itself: a desktop core managed about 29 messages a second to 1000 viewers of one chat, so measure on the server before raising it. Past any of these caps a new socket is closed with 1013 and the page retries. |
 | `RELAY_MAX_PER_ADDRESS` | Viewers from one IP address (an IPv6 /64) at once (default 50), so one visitor cannot use up the two above. A chat they were the last to leave counts for the 30 s it is kept. The address is Cloudflare's `CF-Connecting-IP`, else the connection's; raise this if a proxy hides both. |
+| `RELAY_MAX_CHATS_PER_ADDRESS` | Different chats open from one IP address at once (default 20), counted the same way. |
 | `HOST`, `PORT` | Listen address (default `0.0.0.0:8010`). |
 
 ## Embedding it in kick.com
@@ -461,8 +463,8 @@ One-time setup:
    in the `docker` group with your SSH key. Create `/opt/betterchat` and
    `/opt/betterchat-dev`, owned by the deploy user, each with a filled-in
    `app.env` (`deploy/app.env.example`; `chmod 600`, no quotes around
-   values, a different login for dev). Copy `deploy/betterchat.site` to
-   `/etc/caddy/`, add `import betterchat.site` to `/etc/caddy/Caddyfile`
+   values, a different login for dev). Copy `deploy/betterchat.caddy` to
+   `/etc/caddy/`, add `import betterchat.caddy` to `/etc/caddy/Caddyfile`
    and reload Caddy.
 2. On the machine that deploys: copy `.kamal/kit.local.env.example` to
    `.kamal/kit.local.env` and fill in the server (`BC_HOST`) and a GitHub
@@ -484,7 +486,8 @@ skip it and let dev start with empty stats):
    (orange): Cloudflare's caching and Access stay, and the privacy policy
    says traffic reaches the server through Cloudflare. Set SSL/TLS to Full
    (strict). If Caddy can't get its certificate through the proxy, switch
-   the record to DNS only until it has one.
+   the record to DNS only until it has one; the site answers nobody
+   meanwhile, since `deploy/betterchat.caddy` lets only Cloudflare in.
 4. Deploy: `.kamal/kit/bin/kit deploy -d production`. The first deploy
    also starts kamal-proxy, if no other app on the server has yet.
 5. When both work, clean up what the old deploy used: on the Oracle box,

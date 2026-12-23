@@ -22,6 +22,7 @@ function worker() {
     self: { addEventListener: (type, fn) => { handlers[type] = fn; }, location: { origin: 'https://chat.test' } },
     caches: { open: async () => cache },
     fetch: async () => net.respond(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms / 100),
     URL,
   });
   const get = async (pathname, mode = 'no-cors') => {
@@ -35,10 +36,12 @@ function worker() {
   return { net, get };
 }
 
-test('sw: page and scripts come from the network, and from the cache when it fails', async () => {
+const page = (text) => new Response(text, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+
+test('sw: page and scripts come from the network, and from the cache when it fails', { timeout: 5000 }, async () => {
   const { net, get } = worker();
   for (const build of ['old', 'new']) {
-    net.respond = () => new Response(build);
+    net.respond = () => page(build);
     assert.equal(await get('/somechannel', 'navigate'), build);
     assert.equal(await get('/app.js'), build, 'never the old script under the new page');
   }
@@ -46,11 +49,23 @@ test('sw: page and scripts come from the network, and from the cache when it fai
   const failures = [
     () => new Response('bad gateway', { status: 502 }),
     () => { throw new TypeError('Failed to fetch'); },
+    () => new Promise(() => {}), // accepted, and never answered
   ];
   for (const fail of failures) {
     net.respond = fail;
     assert.equal(await get('/otherchannel', 'navigate'), 'new');
     assert.equal(await get('/app.js'), 'new');
   }
+  net.respond = failures[1];
   await assert.rejects(get('/never-seen.js'), TypeError);
+});
+
+test('sw: opening something that is not a page does not replace the offline page', async () => {
+  const { net, get } = worker();
+  net.respond = () => page('chat');
+  await get('/somechannel', 'navigate');
+  net.respond = () => Response.json({ status: 'ok' });
+  assert.equal(await get('/health', 'navigate'), '{"status":"ok"}');
+  net.respond = () => { throw new TypeError('Failed to fetch'); };
+  assert.equal(await get('/somechannel', 'navigate'), 'chat');
 });

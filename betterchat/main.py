@@ -24,8 +24,9 @@ Configuration is environment variables:
     SITE_DIR                     the static site (default: ./site next to this package)
     FRAME_ANCESTORS              CSP frame-ancestors for the site (unset: no header)
     RELAY_MAX_FEEDS              chatrooms the relay holds at once (500)
-    RELAY_MAX_CLIENTS            viewers the relay serves at once (5000)
+    RELAY_MAX_CLIENTS            viewers the relay serves at once (1000)
     RELAY_MAX_PER_ADDRESS        of those, how many from one IP address (50)
+    RELAY_MAX_CHATS_PER_ADDRESS  different chats open from one IP address (20)
     HOST / PORT                  listen address for `betterchat` (0.0.0.0:8010)
 """
 
@@ -105,8 +106,8 @@ def client_address(ws: WebSocket) -> str:
     behind it report is Cloudflare's own. An IPv6 viewer is their /64, which is
     what one connection is given.
     """
-    # shortcut: whoever reaches this server past Cloudflare can write the header
-    # themselves, close the origin to everyone else if that is ever abused
+    # Whoever reaches this server past Cloudflare could write the header
+    # themselves; deploy/betterchat.caddy lets nobody else in.
     raw = ws.headers.get("cf-connecting-ip") or (ws.client.host if ws.client else "")
     try:
         ip = ipaddress.ip_address(raw)
@@ -121,8 +122,9 @@ def create_app(stats: Stats | None = None, sample_loop: bool = True, relay: Rela
     stats = stats or Stats(path=os.environ.get("STATS_PATH", "data/stats.json"))
     relay = relay or Relay(
         max_feeds=int(os.environ.get("RELAY_MAX_FEEDS", "500")),
-        max_clients=int(os.environ.get("RELAY_MAX_CLIENTS", "5000")),
+        max_clients=int(os.environ.get("RELAY_MAX_CLIENTS", "1000")),
         max_per_address=int(os.environ.get("RELAY_MAX_PER_ADDRESS", "50")),
+        max_chats_per_address=int(os.environ.get("RELAY_MAX_CHATS_PER_ADDRESS", "20")),
     )
 
     @contextlib.asynccontextmanager
@@ -424,4 +426,7 @@ def run() -> None:
         port=int(os.environ.get("PORT", "8010")),
         proxy_headers=True,
         forwarded_allow_ips="*",
+        # A viewer that stopped reading never finishes closing, and the stats
+        # are saved only once every connection has.
+        timeout_graceful_shutdown=5,
     )

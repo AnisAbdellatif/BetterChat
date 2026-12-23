@@ -407,6 +407,67 @@ test('core: a Kick API that does not answer is asked again until it does', async
   assert.equal(timers.size, 0, 'stop() ends the retries');
 });
 
+test('core: messages sent while the feed was not up come from the history', async () => {
+  let gap = [];
+  const { session, ops, sockets } = await joined({
+    wrapHost: (host) => {
+      const fetch = host.fetch;
+      let asked = 0;
+      host.fetch = async (url) => {
+        if (!url.endsWith('/messages')) return fetch(url);
+        // The first answer is from before anyone listened, and has none of them.
+        const messages = asked++ ? gap : [];
+        return { ok: true, status: 200, json: async () => ({ data: { messages } }) };
+      };
+      gap = [{ id: 'g1', content: 'while joining', created_at: '2026-09-08T18:00:01Z', sender: { id: 1, username: 'ann' } }];
+    },
+  });
+  const texts = () => ops.filter((op) => op.op === 'append' && op.row.kind === 'message').map((op) => op.row.text);
+  assert.deepEqual(texts(), ['while joining']);
+
+  gap = [...gap, { id: 'g2', content: 'while away', created_at: '2026-09-08T18:00:02Z', sender: { id: 1, username: 'ann' } }];
+  sockets[0].onmessage({ data: JSON.stringify({ event: 'relay:unsubscribed' }) });
+  sockets[0].onmessage({ data: frameText('subscribed-chat') });
+  await settle();
+  assert.deepEqual(texts(), ['while joining', 'while away'], 'each once');
+  session.stop();
+});
+
+test('core: a repeat of a deleted message is a row of its own', async () => {
+  const { session, ops, sockets } = await joined();
+  const frame = (name) => sockets[0].onmessage({ data: frameText(name) });
+  frame('message-spam-1');
+  frame('chat-cleared');
+  ops.length = 0;
+  frame('message-spam-2');
+  frame('message-spam-3');
+  assert.deepEqual(ops.map((op) => op.op), ['append', 'update']);
+  assert.equal(ops[1].id, ops[0].row.id, 'and the next one counts onto that');
+  session.stop();
+});
+
+test('core: a ban or unban drops the user card fetched before it', async () => {
+  let banned = null;
+  const { session, sockets } = await joined({
+    wrapHost: (host) => {
+      const fetch = host.fetch;
+      host.fetch = async (url) => (url.includes('/users/')
+        ? { ok: true, status: 200, json: async () => ({ id: 1002, username: 'bob_42', banned }) }
+        : fetch(url));
+    },
+  });
+  const frame = (name) => sockets[0].onmessage({ data: frameText(name) });
+  for (const [name, now] of [['ban-bob', true], ['unban-bob', false]]) {
+    banned = now ? null : {};
+    assert.equal((await session.userCard('Bob_42')).card.banned, !now);
+    banned = now ? {} : null;
+    frame(name);
+    assert.equal(session.cachedUserCard('bob_42'), null);
+    assert.equal((await session.userCard('Bob_42')).card.banned, now);
+  }
+  session.stop();
+});
+
 test('core: a host whose onOps throws does not lose the connection', async () => {
   const errors = [];
   let failNext = false;

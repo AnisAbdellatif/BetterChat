@@ -29,6 +29,7 @@ const CACHE = `betterchat-${BUILD}`;
 // reads its channel from location.pathname, so one copy under a fixed key
 // answers a navigation to any channel.
 const SHELL = '/';
+const NETWORK_WAIT_MS = 5000;
 const ASSETS = [SHELL, '/app.js', '/settings.js', '/defaults.json', '/kick.js', '/core.js', '/embed.js', '/config.js', '/favicon.ico'];
 
 self.addEventListener('install', (event) => {
@@ -52,21 +53,23 @@ self.addEventListener('activate', (event) => {
 });
 
 // Try the network, so a deploy is picked up immediately, and fall back to the
-// copy cached under `key` when the origin can't be reached or a proxy answers
-// for it with a 5xx. The page and its scripts alike: a new page run by the old
-// scripts breaks wherever the two changed together.
+// copy cached under `key` when the origin can't be reached, takes too long, or
+// a proxy answers for it with a 5xx. The page and its scripts alike: a new
+// page run by the old scripts breaks wherever the two changed together.
 async function networkFirst(request, key) {
   const cache = await caches.open(CACHE);
-  let res;
-  try {
-    res = await fetch(request);
-  } catch (err) {
-    const cached = await cache.match(key);
-    if (cached) return cached;
-    throw err;
-  }
-  if (res.ok) cache.put(key, res.clone());
-  return (res.status >= 500 && (await cache.match(key))) || res;
+  const cached = await cache.match(key);
+  const fetched = fetch(request).then((res) => {
+    // Any address opened in a tab is a navigation, /health and /app.js too;
+    // only a page may take the page's place.
+    const fits = key !== SHELL || (res.headers.get('content-type') || '').startsWith('text/html');
+    if (res.ok && fits) cache.put(key, res.clone());
+    return res;
+  });
+  if (!cached) return fetched;
+  const late = new Promise((resolve) => setTimeout(resolve, NETWORK_WAIT_MS));
+  const res = await Promise.race([fetched, late]).catch(() => null);
+  return res && res.status < 500 ? res : cached;
 }
 
 self.addEventListener('fetch', (event) => {
