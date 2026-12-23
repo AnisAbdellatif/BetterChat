@@ -267,8 +267,21 @@ def create_app(stats: Stats | None = None, sample_loop: bool = True, relay: Rela
     # open; set it to pin embedding to the sites meant to do it, e.g.
     # FRAME_ANCESTORS="'self' https://kick.com".
     frame_ancestors = os.environ.get("FRAME_ANCESTORS", "").strip()
+    # An embedder that sends COEP (the Viewmux web build, for skwasm) loads a
+    # cross-origin frame only if the frame is compatible with it: CORP lets the
+    # response be embedded, and the frame needs a COEP of its own (Chromium
+    # blocks it otherwise, ERR_BLOCKED_BY_RESPONSE). `credentialless` rather
+    # than require-corp so Kick's images, which send no CORP, keep loading.
+    # frame-ancestors still decides who may embed. This does not make the page
+    # cross-origin isolated, which would also need COOP; nothing here needs it.
     frame_headers = (
-        {"Content-Security-Policy": f"frame-ancestors {frame_ancestors}"} if frame_ancestors else {}
+        {
+            "Content-Security-Policy": f"frame-ancestors {frame_ancestors}",
+            "Cross-Origin-Resource-Policy": "cross-origin",
+            "Cross-Origin-Embedder-Policy": "credentialless",
+        }
+        if frame_ancestors
+        else {}
     )
     if frame_ancestors:
         log.info("restricting frame-ancestors to %s", frame_ancestors)
@@ -343,7 +356,7 @@ def create_app(stats: Stats | None = None, sample_loop: bool = True, relay: Rela
     async def site_file(path: str) -> FileResponse:
         # Real files as-is, never cached for long (no build step means the
         # names never change); anything else is the chat page, which reads
-        # the channel from the URL (/xqc).
+        # the channel from the URL (/somechannel).
         candidate = (site / path).resolve() if path else index
         if candidate.is_file() and site in candidate.parents:
             return FileResponse(

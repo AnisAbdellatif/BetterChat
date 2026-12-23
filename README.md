@@ -1,7 +1,7 @@
 # BetterChat
 
 A customizable viewer for any Kick channel's chat. Open `/<channel>` (for
-example `/xqc`) and the page talks to Kick's REST API directly from the
+example `/somechannel`) and the page talks to Kick's REST API directly from the
 browser to resolve the channel and load its history. The live feed comes
 through this server: Kick's realtime server (Centrifugo) only takes
 connections from kick.com, so a small relay holds them and passes the frames
@@ -148,10 +148,10 @@ pyproject.toml, uv.lock, Dockerfile, docker-compose.yml, .env.example
   one. Nothing here is a setting - it is what makes a bug report nameable.
 
 **Settings in the URL.** Any setting can be a query parameter
-(`/xqc?fontSize=16&monocolor=1&hiddenBadges=level,event`). URL settings
+(`/somechannel?fontSize=16&monocolor=1&hiddenBadges=level,event`). URL settings
 override stored ones and are not saved.
 
-**OBS overlay mode.** `/xqc?overlay=1` is a transparent, control-free page
+**OBS overlay mode.** `/somechannel?overlay=1` is a transparent, control-free page
 whose messages fade out after the configured number of seconds.
 
 **Admin board.** `/admin`: viewers now, channels watched, messages seen,
@@ -250,7 +250,12 @@ the KickPlus extension's moderation and replies.
 - `betterchat/relay.py` - the chat relay: one Centrifugo connection per
   chatroom, opened with Kick's guest token and `Origin: https://kick.com`,
   shared by every viewer of it and kept 30 s after the last one leaves.
-  Tokens are refreshed before they expire (45 min). Capped by
+  Tokens are refreshed before they expire (45 min). It never gives up on
+  Kick while anyone reads the chat (kicksdk's rules, its KICK.md §6.1): a
+  drop is retried after 1 s doubling to 30 s; a terminal close (Kick
+  refusing this client - a ban, a limit, a refused token) waits 5, 10, 20,
+  then 30 minutes and comes back as a new guest client; the chat feed
+  subscribing starts both over. Waits are jittered. Capped by
   `RELAY_MAX_FEEDS` and `RELAY_MAX_CLIENTS`; `/health` reports both counts.
 - `betterchat/main.py` - serves `site/` (every unknown path is the chat
   page, real files as-is), takes heartbeats, serves the board, and answers
@@ -312,7 +317,7 @@ Needs [uv](https://docs.astral.sh/uv/) (Python 3.12+ is fetched by uv).
 uv sync
 cp .env.example .env        # set ADMIN_USER / ADMIN_PASSWORD (loaded automatically)
 uv run betterchat
-# http://localhost:8010/xqc   and   http://localhost:8010/admin
+# http://localhost:8010/somechannel   and   http://localhost:8010/admin
 ```
 
 Tests:
@@ -356,12 +361,19 @@ here rather than to kick.com.
 
 Two things the embedding side owns:
 
-- **Channel changes.** kick.com is an SPA, so a viewer going from `/xqc` to
-  `/clix` never reloads. Point the iframe's `src` at the new channel; the
+- **Channel changes.** kick.com is an SPA, so a viewer going from `/somechannel` to
+  `/otherchannel` never reloads. Point the iframe's `src` at the new channel; the
   tab id lives in `sessionStorage` and survives, and a beat naming a
   different channel already ends the old session and starts a new one.
 - **Framing.** kick.com's own CSP decides whether the frame loads at all.
   On this side, set `FRAME_ANCESTORS` to pin who may embed the page.
+  The Viewmux web app frames the page the same way (`/<channel>?embed=1`); add its
+  origin to `FRAME_ANCESTORS`. With it set the page also sends
+  `Cross-Origin-Resource-Policy: cross-origin` and
+  `Cross-Origin-Embedder-Policy: credentialless`, so a cross-origin-isolated
+  embedder (the Viewmux web build) can frame it. Only the extension bridge (`MOD_PARENT_ORIGIN`) is
+  limited to kick.com, so a plain frame needs nothing else.
+  An embedder that passes `&parent=<its origin>` also receives moderation entries over postMessage; see docs/embed-protocol.md.
 
 Per-viewer settings are stored per-origin, so an embed keeps its own
 `localStorage` and does not inherit settings from a direct visit.
