@@ -263,6 +263,8 @@
 
   const MAX_CACHE_ENTRIES = 200;
 
+  const userCardKey = (channelSlug, username) => `user:${channelSlug}:${username}`.toLowerCase();
+
   class KickApi {
     // `fetchImpl` and `now` default to the browser's own. A host without them
     // passes its own: fetchImpl(url, init) only has to answer a GET with
@@ -370,11 +372,14 @@
       });
     }
 
+    forgetUserCard(channelSlug, username) {
+      this.cache.delete(userCardKey(channelSlug, username));
+    }
+
     userCard(channelSlug, username) {
       channelSlug = String(channelSlug || '').trim().toLowerCase();
       username = String(username || '').trim();
-      const key = `user:${channelSlug}:${username.toLowerCase()}`;
-      return this.cached(key, 3 * 60000, async () => {
+      return this.cached(userCardKey(channelSlug, username), 3 * 60000, async () => {
         const user = await this.get(`/channels/${encodeURIComponent(channelSlug)}/users/${encodeURIComponent(username)}`);
         let own = {};
         try {
@@ -483,7 +488,6 @@
       }
       this.ws = ws;
       ws.onopen = () => {
-        this.backoffMs = 1000;
         this.armPing();
         if (this.o.onSocket) this.o.onSocket(true);
       };
@@ -582,6 +586,8 @@
 
       switch (name) {
         case 'relay:subscribed':
+          // Here and not on open: a full relay accepts the socket, then closes it.
+          this.backoffMs = 1000;
           this.setSubscribed(true);
           return;
         case 'relay:unsubscribed':

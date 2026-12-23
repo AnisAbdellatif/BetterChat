@@ -67,18 +67,30 @@ def test_sessions_expire_without_beats():
     assert stats.snapshot()["channels"][0]["watch_hours"] == round(110 / 3600, 2)
 
 
-def test_messages_use_max_per_minute_not_sum_across_viewers():
+def test_messages_use_max_per_window_not_sum_across_viewers():
     stats, clock = make()
     stats.beat("tab-aaaaaaaa", "xqc", "join")
     stats.beat("tab-bbbbbbbb", "xqc", "join")
     stats.beat("tab-aaaaaaaa", "xqc", "beat", messages=40)
     stats.beat("tab-bbbbbbbb", "xqc", "beat", messages=37)
-    assert stats.snapshot()["channels"][0]["messages"] == 40  # pending minute counts too
+    assert stats.snapshot()["channels"][0]["messages"] == 40  # the pending window counts too
 
-    clock.t += 120
-    stats.sample()  # folds the old minute into the total
+    clock.t += 300
+    stats.sample()  # folds the old window into the total
+    assert stats.window_messages == {}
     assert stats.snapshot()["channels"][0]["messages"] == 40
     assert stats.snapshot()["current"]["messages_total"] == 40
+
+
+def test_viewers_beating_at_different_minutes_count_a_message_once():
+    stats, clock = make()
+    clock.t -= clock.t % 300
+    for _ in range(3):  # three intervals of 100 messages, seen by five viewers
+        for i in range(5):
+            stats.beat(f"tab-0000000{i}", "xqc", "beat", messages=100)
+            clock.t += 60
+            stats.sample()
+    assert stats.snapshot()["channels"][0]["messages"] == 300
 
 
 def test_sample_series_and_hourly_joins():

@@ -14,11 +14,13 @@ From those we keep:
 * joins per hour (last 24h).
 
 Message counts: every viewer of a channel sees the same messages, so the
-per-minute count is the MAX delta any viewer reported for that minute, not
-the sum - the sum would multiply the real rate by the viewer count.
+count is the MAX delta any viewer reported within one heartbeat interval, not
+the sum - the sum would multiply the real rate by the viewer count. A window
+shorter than the interval multiplies it too: viewers beat at different moments.
 
 Everything is persisted to a JSON file once a minute and on shutdown (atomic
-rename), and loaded on start, so restarts only lose the live session set.
+rename), and loaded on start, so restarts only lose the live session set and
+the message window under way.
 """
 
 from __future__ import annotations
@@ -32,7 +34,8 @@ from typing import Callable
 
 log = logging.getLogger(__name__)
 
-SESSION_TTL_SEC = 7 * 60  # heartbeats come every 5 min
+BEAT_INTERVAL_SEC = 5 * 60  # BEAT_INTERVAL_MS in site/app.js
+SESSION_TTL_SEC = 7 * 60
 MAX_SAMPLES = 24 * 60
 HOUR = 3600
 VALID_EVENTS = ("join", "beat", "leave")
@@ -63,7 +66,7 @@ class Stats:
         self.channels: dict[str, dict] = {}  # slug -> {peak, joins, watch_seconds, messages, last_seen}
         self.samples: list[dict] = []  # oldest first
         self.hourly_joins: dict[int, int] = {}  # hour start (epoch sec) -> joins
-        self.minute_messages: dict[tuple[str, int], int] = {}  # (slug, minute) -> max delta
+        self.window_messages: dict[tuple[str, int], int] = {}  # (slug, window start) -> max delta
         self.load()
 
     # ---------------------------------------------------------------- input --
@@ -137,8 +140,8 @@ class Stats:
     def _note_messages(self, channel: str, now: int, messages: int) -> None:
         if messages <= 0 or channel not in self.channels:
             return
-        key = (channel, now - now % 60)
-        self.minute_messages[key] = max(self.minute_messages.get(key, 0), messages)
+        key = (channel, now - now % BEAT_INTERVAL_SEC)
+        self.window_messages[key] = max(self.window_messages.get(key, 0), messages)
 
     def _viewers_of(self, channel: str) -> int:
         return sum(1 for s in self.sessions.values() if s["channel"] == channel)
@@ -155,16 +158,16 @@ class Stats:
             return len(stale)
 
     def sample(self) -> None:
-        """Once a minute: expire, fold message minutes, append a sample, save."""
+        """Once a minute: expire, fold message windows, append a sample, save."""
         self.expire()
         now = int(self.clock())
         with self._lock:
-            current_minute = now - now % 60
-            for (slug, minute), count in list(self.minute_messages.items()):
-                if minute < current_minute:
+            current = now - now % BEAT_INTERVAL_SEC
+            for (slug, window), count in list(self.window_messages.items()):
+                if window < current:
                     if slug in self.channels:
                         self.channels[slug]["messages"] += count
-                    del self.minute_messages[(slug, minute)]
+                    del self.window_messages[(slug, window)]
 
             self.samples.append(
                 {"t": now, "viewers": len(self.sessions), "channels": self._active_channel_count()}
@@ -196,7 +199,7 @@ class Stats:
                     embedded[s["channel"]] = embedded.get(s["channel"], 0) + 1
 
             pending: dict[str, int] = {}
-            for (slug, _minute), count in self.minute_messages.items():
+            for (slug, _window), count in self.window_messages.items():
                 pending[slug] = pending.get(slug, 0) + count
 
             channels = [

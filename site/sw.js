@@ -29,6 +29,7 @@ const CACHE = `betterchat-${BUILD}`;
 // reads its channel from location.pathname, so one copy under a fixed key
 // answers a navigation to any channel.
 const SHELL = '/';
+const NETWORK_WAIT_MS = 5000;
 const ASSETS = [SHELL, '/app.js', '/settings.js', '/defaults.json', '/kick.js', '/core.js', '/embed.js', '/config.js', '/favicon.ico'];
 
 self.addEventListener('install', (event) => {
@@ -51,34 +52,24 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Scripts and the icon: answer from cache at once, refresh in the background
-// so the next load has the new copy. One deploy behind at worst, and instant
-// on every load.
-async function staleWhileRevalidate(request) {
+// Try the network, so a deploy is picked up immediately, and fall back to the
+// copy cached under `key` when the origin can't be reached, takes too long, or
+// a proxy answers for it with a 5xx. The page and its scripts alike: a new
+// page run by the old scripts breaks wherever the two changed together.
+async function networkFirst(request, key) {
   const cache = await caches.open(CACHE);
-  const cached = await cache.match(request);
-  const network = fetch(request)
-    .then((res) => {
-      if (res && res.ok) cache.put(request, res.clone());
-      return res;
-    })
-    .catch(() => null);
-  return cached || (await network) || Response.error();
-}
-
-// Navigations: try the network so a deploy is picked up immediately, and
-// fall back to the cached shell when the origin can't be reached.
-async function networkFirst(request) {
-  const cache = await caches.open(CACHE);
-  try {
-    const res = await fetch(request);
-    if (res && res.ok) cache.put(SHELL, res.clone());
+  const cached = await cache.match(key);
+  const fetched = fetch(request).then((res) => {
+    // Any address opened in a tab is a navigation, /health and /app.js too;
+    // only a page may take the page's place.
+    const fits = key !== SHELL || (res.headers.get('content-type') || '').startsWith('text/html');
+    if (res.ok && fits) cache.put(key, res.clone());
     return res;
-  } catch (err) {
-    const shell = await cache.match(SHELL);
-    if (shell) return shell;
-    throw err;
-  }
+  });
+  if (!cached) return fetched;
+  const late = new Promise((resolve) => setTimeout(resolve, NETWORK_WAIT_MS));
+  const res = await Promise.race([fetched, late]).catch(() => null);
+  return res && res.status < 500 ? res : cached;
 }
 
 self.addEventListener('fetch', (event) => {
@@ -103,5 +94,5 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  event.respondWith(request.mode === 'navigate' ? networkFirst(request) : staleWhileRevalidate(request));
+  event.respondWith(networkFirst(request, request.mode === 'navigate' ? SHELL : request));
 });
