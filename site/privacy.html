@@ -35,7 +35,7 @@
 <body>
 <main>
   <h1>Privacy Policy</h1>
-  <p class="updated">BetterChat &middot; last updated 13 October 2026</p>
+  <p class="updated">BetterChat &middot; last updated 23 December 2026</p>
 
   <p>This policy covers the BetterChat website at <code>betterchat.tech</code> and the
   &ldquo;KickPlus&rdquo; browser extension. Both are run by one independent
@@ -129,9 +129,11 @@
   holds the connection to Kick and passes the chat on as it arrives. That connection
   tells our server which chat is being watched, for as long as it is open. It carries
   nothing else: no id, nothing from your Kick account. The chat passing through is
-  public, is not stored, and is forgotten as soon as it is sent on. Inside the KickPlus
-  extension this does not happen: the extension connects to Kick from the kick.com tab
-  and hands the chat to the page itself, so nothing goes through us.</p>
+  public, is not stored, and is forgotten as soon as it is sent on. To keep one visitor
+  from using up every connection, the server counts how many are open from each IP
+  address, in memory only, and drops the count within a minute of the last one closing.
+  Inside the KickPlus extension this does not happen: the extension connects to Kick
+  from the kick.com tab and hands the chat to the page itself, so nothing goes through us.</p>
 
   <h2>What your browser contacts directly</h2>
   <p>BetterChat shows Kick chat by talking to Kick from your own browser, the way a

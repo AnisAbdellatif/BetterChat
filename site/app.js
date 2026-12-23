@@ -571,7 +571,7 @@ BetterChatSettings.ready.then(function () {
       // A static host with no /api/build, or offline on a first load.
       buildNoteEl.textContent = 'This copy does not report a build.';
     } else if (running && served && running !== served) {
-      buildNoteEl.textContent = `A newer build (${served}) is on the server. Reload twice, or close every tab, to move to it.`;
+      buildNoteEl.textContent = `A newer build (${served}) is on the server. Reload to move to it.`;
     } else if (running) {
       buildNoteEl.textContent = 'Up to date with the server.';
     } else {

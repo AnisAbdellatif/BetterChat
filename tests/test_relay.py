@@ -95,6 +95,47 @@ def test_realtime_turns_away_past_the_cap(tmp_path, site):
                 assert getattr(caught.value, "code", None) == 1013
 
 
+def test_realtime_caps_one_address_and_not_the_others(tmp_path, site):
+    client, hub = make_client(tmp_path, FakeUpstream(), max_per_address=1)
+
+    def first_frame(chatroom, address):
+        headers = {"CF-Connecting-IP": address}
+        with client.websocket_connect(f"/realtime?chatroom={chatroom}", headers=headers) as ws:
+            return json.loads(ws.receive_text())["event"]
+
+    with client:
+        with client.websocket_connect("/realtime?chatroom=1", headers={"CF-Connecting-IP": "2001:db8::1"}) as a:
+            a.receive_text()
+            with pytest.raises(Exception) as caught:
+                first_frame(1, "2001:db8::2")  # the same /64
+            assert getattr(caught.value, "code", None) == 1013
+            assert first_frame(1, "203.0.113.7") == "relay:connected"
+            assert first_frame(1, "::ffff:203.0.113.7") == "relay:connected"
+            assert set(hub.addresses) == {"2001:db8::/64"}
+
+
+def test_an_address_cannot_fill_the_feeds_by_hopping(monkeypatch):
+    monkeypatch.setattr(relay_mod, "LINGER_SEC", 0.05)
+
+    async def scenario():
+        hub = Relay(upstream=FakeUpstream(), max_per_address=2)
+        for chatroom in (1, 2):
+            hub.leave(*hub.join(chatroom, None, "a"), "a")
+        assert hub.join(3, None, "a") is None  # both feeds linger on its account
+
+        joined = hub.join(1, None, "b")  # someone else takes one over
+        hub.leave(*hub.join(3, None, "a"), "a")
+        hub.leave(*joined, "b")
+        assert hub.addresses == {"a": 2, "b": 1}
+
+        await asyncio.sleep(0.1)
+        assert hub.snapshot() == {"feeds": 0, "clients": 0}
+        assert hub.addresses == {}
+        await hub.aclose()
+
+    asyncio.run(scenario())
+
+
 def test_feed_lingers_then_retires(monkeypatch):
     monkeypatch.setattr(relay_mod, "LINGER_SEC", 0.05)
 

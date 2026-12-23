@@ -371,6 +371,42 @@ test('core: nothing is emitted, and no timer is left, after stop()', async () =>
   assert.equal(sockets.length, 1, 'and nothing reconnects');
 });
 
+test('core: a Kick API that does not answer is asked again until it does', async () => {
+  const log = [];
+  const { host, sockets, advance, timers } = fakeHost(DEFAULT_REST, log);
+  const answer = host.fetch;
+  let down = true;
+  host.fetch = async (url) => {
+    const res = await answer(url);
+    return down ? { ok: false, status: 503, json: async () => ({}), text: async () => '' } : res;
+  };
+  const ops = [];
+  const session = Core.createChatSession({
+    slug: 'xqc', settings: Settings.sanitize({}), host, config: { realtimeUrl: 'wss://relay.test/realtime' },
+    onOps: (batch) => ops.push(...batch),
+  });
+  session.start();
+  await settle();
+  await advance(3000); // asked at 0, 1 and 3 s
+  assert.equal(log.length, 3);
+  const errors = ops.filter((op) => op.op === 'append' && op.row.error);
+  assert.deepEqual(errors.map((op) => op.row.segs[0].text), ['Kick API is unavailable, retrying...']);
+  assert.ok(ops.every((op) => op.op !== 'status' || op.status.state === 'connecting'));
+
+  down = false;
+  await advance(4000);
+  assert.equal(sockets.length, 1, 'and joins once Kick is back');
+  session.stop();
+
+  down = true;
+  const other = Core.createChatSession({ slug: 'xqc', settings: Settings.sanitize({}), host, onOps() {} });
+  other.start();
+  await settle();
+  assert.equal(timers.size, 1);
+  other.stop();
+  assert.equal(timers.size, 0, 'stop() ends the retries');
+});
+
 test('core: a host whose onOps throws does not lose the connection', async () => {
   const errors = [];
   let failNext = false;

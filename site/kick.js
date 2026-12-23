@@ -483,7 +483,6 @@
       }
       this.ws = ws;
       ws.onopen = () => {
-        this.backoffMs = 1000;
         this.armPing();
         if (this.o.onSocket) this.o.onSocket(true);
       };
@@ -582,6 +581,8 @@
 
       switch (name) {
         case 'relay:subscribed':
+          // Here and not on open: a full relay accepts the socket, then closes it.
+          this.backoffMs = 1000;
           this.setSubscribed(true);
           return;
         case 'relay:unsubscribed':

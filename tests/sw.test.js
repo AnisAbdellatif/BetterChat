@@ -1,0 +1,56 @@
+'use strict';
+
+// sw.js in a stand-in for the browser's worker scope: what it answers a page
+// with while the server is up, failing, and unreachable.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+function worker() {
+  const handlers = {};
+  const stored = new Map();
+  const net = { respond: null };
+  const keyOf = (r) => (typeof r === 'string' ? r : new URL(r.url).pathname);
+  const cache = {
+    match: async (r) => stored.get(keyOf(r))?.clone(),
+    put: async (r, res) => { stored.set(keyOf(r), res); },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../site/sw.js'), 'utf8'), {
+    self: { addEventListener: (type, fn) => { handlers[type] = fn; }, location: { origin: 'https://chat.test' } },
+    caches: { open: async () => cache },
+    fetch: async () => net.respond(),
+    URL,
+  });
+  const get = async (pathname, mode = 'no-cors') => {
+    let answer;
+    handlers.fetch({
+      request: { url: `https://chat.test${pathname}`, method: 'GET', mode },
+      respondWith: (p) => { answer = p; },
+    });
+    return (await answer).text();
+  };
+  return { net, get };
+}
+
+test('sw: page and scripts come from the network, and from the cache when it fails', async () => {
+  const { net, get } = worker();
+  for (const build of ['old', 'new']) {
+    net.respond = () => new Response(build);
+    assert.equal(await get('/somechannel', 'navigate'), build);
+    assert.equal(await get('/app.js'), build, 'never the old script under the new page');
+  }
+
+  const failures = [
+    () => new Response('bad gateway', { status: 502 }),
+    () => { throw new TypeError('Failed to fetch'); },
+  ];
+  for (const fail of failures) {
+    net.respond = fail;
+    assert.equal(await get('/otherchannel', 'navigate'), 'new');
+    assert.equal(await get('/app.js'), 'new');
+  }
+  await assert.rejects(get('/never-seen.js'), TypeError);
+});

@@ -25,12 +25,14 @@ Configuration is environment variables:
     FRAME_ANCESTORS              CSP frame-ancestors for the site (unset: no header)
     RELAY_MAX_FEEDS              chatrooms the relay holds at once (500)
     RELAY_MAX_CLIENTS            viewers the relay serves at once (5000)
+    RELAY_MAX_PER_ADDRESS        of those, how many from one IP address (50)
     HOST / PORT                  listen address for `betterchat` (0.0.0.0:8010)
 """
 
 import asyncio
 import contextlib
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -96,11 +98,31 @@ SW_BUILD_PLACEHOLDER = "'__BETTERCHAT_BUILD__'"
 basic_scheme = HTTPBasic(auto_error=False)
 
 
+def client_address(ws: WebSocket) -> str:
+    """Who a viewer counts as for the relay's per-address cap.
+
+    Cloudflare names the viewer in CF-Connecting-IP; the address the proxies
+    behind it report is Cloudflare's own. An IPv6 viewer is their /64, which is
+    what one connection is given.
+    """
+    # shortcut: whoever reaches this server past Cloudflare can write the header
+    # themselves, close the origin to everyone else if that is ever abused
+    raw = ws.headers.get("cf-connecting-ip") or (ws.client.host if ws.client else "")
+    try:
+        ip = ipaddress.ip_address(raw)
+    except ValueError:
+        return raw
+    if ip.version == 4:
+        return str(ip)
+    return str(ip.ipv4_mapped or ipaddress.ip_network((ip, 64), strict=False))
+
+
 def create_app(stats: Stats | None = None, sample_loop: bool = True, relay: Relay | None = None) -> FastAPI:
     stats = stats or Stats(path=os.environ.get("STATS_PATH", "data/stats.json"))
     relay = relay or Relay(
         max_feeds=int(os.environ.get("RELAY_MAX_FEEDS", "500")),
         max_clients=int(os.environ.get("RELAY_MAX_CLIENTS", "5000")),
+        max_per_address=int(os.environ.get("RELAY_MAX_PER_ADDRESS", "50")),
     )
 
     @contextlib.asynccontextmanager
@@ -155,9 +177,11 @@ def create_app(stats: Stats | None = None, sample_loop: bool = True, relay: Rela
     async def beat(request: Request) -> Response:
         # The page sends text/plain (sendBeacon / keepalive fetch need no
         # preflight that way), so parse the body ourselves.
-        raw = await request.body()
-        if len(raw) > 1024:
-            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
+        raw = b""
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > 1024:
+                raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
         try:
             payload = json.loads(raw or b"{}")
         except ValueError:
@@ -219,7 +243,8 @@ def create_app(stats: Stats | None = None, sample_loop: bool = True, relay: Rela
         channel: Annotated[int | None, Query(gt=0, lt=2**53)] = None,
     ) -> None:
         await ws.accept()
-        joined = relay.join(chatroom, channel)
+        address = client_address(ws)
+        joined = relay.join(chatroom, channel, address)
         if joined is None:
             # 1013: try again later. The page reconnects with backoff.
             await ws.close(code=1013)
@@ -249,8 +274,13 @@ def create_app(stats: Stats | None = None, sample_loop: bool = True, relay: Rela
         finally:
             for t in tasks:
                 t.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            relay.leave(feed, queue)
+            relay.leave(feed, queue, address)
+            # Not gather: cancelled here, it raises a CancelledError of its own,
+            # which anyio does not know as the one it sent.
+            await asyncio.wait(tasks)
+            for t in tasks:
+                if not t.cancelled():
+                    t.exception()  # a viewer that vanished; read, or asyncio logs it
             with contextlib.suppress(Exception):
                 await ws.close()
 

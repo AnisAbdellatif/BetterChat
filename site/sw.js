@@ -51,34 +51,22 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Scripts and the icon: answer from cache at once, refresh in the background
-// so the next load has the new copy. One deploy behind at worst, and instant
-// on every load.
-async function staleWhileRevalidate(request) {
+// Try the network, so a deploy is picked up immediately, and fall back to the
+// copy cached under `key` when the origin can't be reached or a proxy answers
+// for it with a 5xx. The page and its scripts alike: a new page run by the old
+// scripts breaks wherever the two changed together.
+async function networkFirst(request, key) {
   const cache = await caches.open(CACHE);
-  const cached = await cache.match(request);
-  const network = fetch(request)
-    .then((res) => {
-      if (res && res.ok) cache.put(request, res.clone());
-      return res;
-    })
-    .catch(() => null);
-  return cached || (await network) || Response.error();
-}
-
-// Navigations: try the network so a deploy is picked up immediately, and
-// fall back to the cached shell when the origin can't be reached.
-async function networkFirst(request) {
-  const cache = await caches.open(CACHE);
+  let res;
   try {
-    const res = await fetch(request);
-    if (res && res.ok) cache.put(SHELL, res.clone());
-    return res;
+    res = await fetch(request);
   } catch (err) {
-    const shell = await cache.match(SHELL);
-    if (shell) return shell;
+    const cached = await cache.match(key);
+    if (cached) return cached;
     throw err;
   }
+  if (res.ok) cache.put(key, res.clone());
+  return (res.status >= 500 && (await cache.match(key))) || res;
 }
 
 self.addEventListener('fetch', (event) => {
@@ -103,5 +91,5 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  event.respondWith(request.mode === 'navigate' ? networkFirst(request) : staleWhileRevalidate(request));
+  event.respondWith(networkFirst(request, request.mode === 'navigate' ? SHELL : request));
 });

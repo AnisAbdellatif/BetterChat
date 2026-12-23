@@ -256,7 +256,8 @@ the KickPlus extension's moderation and replies.
   refusing this client - a ban, a limit, a refused token) waits 5, 10, 20,
   then 30 minutes and comes back as a new guest client; the chat feed
   subscribing starts both over. Waits are jittered. Capped by
-  `RELAY_MAX_FEEDS` and `RELAY_MAX_CLIENTS`; `/health` reports both counts.
+  `RELAY_MAX_FEEDS` and `RELAY_MAX_CLIENTS` (`/health` reports both counts),
+  and per IP address by `RELAY_MAX_PER_ADDRESS`.
 - `betterchat/main.py` - serves `site/` (every unknown path is the chat
   page, real files as-is), takes heartbeats, serves the board, and answers
   `/privacy` with `site/privacy.html`. That route is registered before the
@@ -271,7 +272,8 @@ slug, a message count, and whether the page is embedded. No IP is stored with
 them. "Viewers" means open tabs,
 not people; a tab that dies
 without a `leave` drops out after 7 minutes. Message counts on the board are
-the maximum any viewer of a channel reported per minute, which approximates
+the maximum any viewer of a channel reported per 5 minutes (the heartbeat
+interval), which approximates
 the channel's real rate instead of multiplying it by the viewer count.
 
 ## Surviving an outage
@@ -282,10 +284,9 @@ so history still loads; the live feed waits for the relay, and the page
 reconnects on its own when it is back. Inside KickPlus the feed comes from
 the extension, so there a cached load is a fully working one.
 
-Navigations are network-first, so a deploy is picked up straight away and
-the cached shell is only used when the origin can't be reached. Scripts are
-stale-while-revalidate: instant from cache, refreshed in the background, so
-a viewer is one load behind at worst.
+The page and its scripts are network-first, so a deploy is picked up straight
+away and in one piece, and the cached copies are only used when the origin
+can't be reached or answers with a 5xx.
 
 There is no version to bump. The server writes a hash of every file under
 `site/` into `sw.js` as it serves it, and the worker names its cache after
@@ -345,7 +346,8 @@ and the diff is worth reading before it is committed.
 | `FRAME_ANCESTORS` | CSP `frame-ancestors` for the site, e.g. `'self' https://kick.com`. Unset sends no header. |
 | `BEAT_ORIGINS` | Origins allowed to post heartbeats cross-origin, e.g. `https://dev.betterchat.tech`. Unset means same-origin only. |
 | `RELAY_MAX_FEEDS` | Chatrooms the `/realtime` relay holds connections to at once (default 500). |
-| `RELAY_MAX_CLIENTS` | Viewers the relay serves at once (default 5000). Past either cap a new socket is closed with 1013 and the page retries. |
+| `RELAY_MAX_CLIENTS` | Viewers the relay serves at once (default 5000). Past any of these caps a new socket is closed with 1013 and the page retries. |
+| `RELAY_MAX_PER_ADDRESS` | Viewers from one IP address (an IPv6 /64) at once (default 50), so one visitor cannot use up the two above. A chat they were the last to leave counts for the 30 s it is kept. The address is Cloudflare's `CF-Connecting-IP`, else the connection's; raise this if a proxy hides both. |
 | `HOST`, `PORT` | Listen address (default `0.0.0.0:8010`). |
 
 ## Embedding it in kick.com

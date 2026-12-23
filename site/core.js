@@ -353,6 +353,8 @@
   const HISTORY_USERS_CAP = 500;
   const USER_CARD_CACHE_CAP = 50;
   const USER_CARD_TTL_MS = 3 * 60 * 1000;
+  const JOIN_RETRY_MS = 1000;
+  const MAX_JOIN_RETRY_MS = 30000;
 
   const HOST_FUNCTIONS = ['fetch', 'WebSocket', 'setTimeout', 'clearTimeout', 'now'];
 
@@ -395,6 +397,7 @@
     let relay = null;
     let started = false;
     let stopped = false;
+    let joinTimer = null;
 
     // Filled in from channel resolution: the channel's own subscriber badge
     // images, one per months-tier, sorted by months ascending.
@@ -1148,17 +1151,28 @@
         if (!overlay) systemLine(`joining ${slug}...`);
         updateStatus();
       });
+      await join(JOIN_RETRY_MS);
+    }
 
+    // `retryMs`: how long to wait before asking again, should Kick not answer.
+    async function join(retryMs) {
       let info;
       try {
         info = await kick.resolveChannel(slug);
       } catch (e) {
         if (stopped) return;
-        const notFound = e && e.status === 404;
-        batch(() => {
-          systemLine(notFound ? `no such channel: ${slug}` : 'Kick API is unavailable', true);
-          emit({ op: 'status', status: statusOf(true) });
-        });
+        if (e && e.status === 404) {
+          batch(() => {
+            systemLine(`no such channel: ${slug}`, true);
+            emit({ op: 'status', status: statusOf(true) });
+          });
+          return;
+        }
+        // Said once, however many tries it takes.
+        if (!overlay && retryMs === JOIN_RETRY_MS) {
+          batch(() => systemLine('Kick API is unavailable, retrying...', true));
+        }
+        joinTimer = setTimer(() => join(Math.min(retryMs * 2, MAX_JOIN_RETRY_MS)), retryMs);
         return;
       }
       if (stopped) return;
@@ -1230,6 +1244,8 @@
       stopped = true;
       if (relay) relay.close();
       relay = null;
+      clearTimer(joinTimer);
+      joinTimer = null;
       clearTimer(mentionTimer);
       mentionTimer = null;
       clearTimer(pinTimer);
