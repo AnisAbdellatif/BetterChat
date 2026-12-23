@@ -1,0 +1,40 @@
+# Kamal config written by `kit init`. Nothing owner-specific is committed:
+# the ERB below reads what each deployment needs from its environment, which
+# `kit setup` asks for and keeps outside the repository (kit config show).
+# Secrets: .kamal/secrets (commands only; kit secret set NAME).
+service: @SERVICE@
+image: <%= ENV.fetch("KIT_IMAGE_NAME", "@IMAGE@") %>
+
+servers:
+  web:
+    hosts: <%= ENV.fetch("KIT_HOSTS").split.inspect %>
+
+proxy:
+  host: <%= ENV.fetch("KIT_DOMAIN") %>
+  ssl: <%= ENV.fetch("KIT_SSL", "true") %>
+  # The port the app listens on inside its container (from the Dockerfile).
+  app_port: @PORT@
+  healthcheck:
+    path: @HEALTH@
+
+registry:
+  server: <%= ENV.fetch("KIT_REGISTRY", "ghcr.io") %>
+  username: <%= ENV.fetch("KIT_REGISTRY_USER") %>
+  password: [KAMAL_REGISTRY_PASSWORD]
+
+builder:
+  arch: amd64
+
+ssh:
+  user: <%= ENV.fetch("KIT_SSH_USER", "deploy") %>
+
+# The app's own settings. A value that differs per deployment is an
+# ENV.fetch (kit setup asks for it); a secret is listed by name here and read
+# in .kamal/secrets (NAME=$(kit secret get NAME); with a vendored kit,
+# .kamal/kit/bin/kit).
+# env:
+#   clear:
+#     LOG_LEVEL: <%= ENV.fetch("LOG_LEVEL", "info") %>
+#   secret:
+#     - DATABASE_URL
+@VOLUMES@

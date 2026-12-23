@@ -439,6 +439,11 @@ git switch dev && .kamal/kit/bin/kit deploy -d dev
 git switch master && git pull && .kamal/kit/bin/kit deploy -d production
 ```
 
+It lists the branch's commits that have an image and asks which to deploy.
+Enter takes the newest one *with an image*: right after a push that is still
+the previous commit, until CI has built the new one. To name it instead:
+`kit deploy -d dev "$(git rev-parse HEAD)"`.
+
 Before anything changes on the server, `kit deploy` checks that deploys
 aren't frozen, that the checkout is on the destination's branch, clean and
 pushed, and that the image was built and attested by this repository's CI.
