@@ -18,27 +18,37 @@
 # Safety: the deployer never sees .kamal/kit.local.env (the real server's
 # settings), and before anything is deployed, Kamal itself is asked where
 # the sandbox destination deploys: every host must be 127.0.0.1 on the
-# sandbox's SSH port, every image from the sandbox's registry.
+# sandbox's SSH port, reached directly (no SSH proxy), every image from
+# the sandbox's registry.
 
 KIT_SANDBOX_REGISTRY_PASSWORD_VALUE=sandbox # registry:2 without auth accepts any
 
 # ------------------------------------------------------------------ setup
 
 # kit_sandbox_load: configuration and names. KIT_SANDBOX_* settings come
-# from .kamal/sandbox/sandbox.env over the kit's (destination "sandbox").
+# from .kamal/sandbox/sandbox.env over the kit's files (destination
+# "sandbox"), and the environment over both, as for any setting.
+# KIT_SANDBOX_DEPLOYER only from the environment: a committed file saying
+# `local` would run the deployer here, with this machine's SSH agent and
+# keys, instead of in its container with the sandbox's key.
 kit_sandbox_load() {
-  kit_load_config sandbox
+  local name deployer=${KIT_SANDBOX_DEPLOYER-} deployer_set=${KIT_SANDBOX_DEPLOYER+set}
+  kit_load_config sandbox sandbox/sandbox.env
+  if [ -n "$deployer_set" ]; then KIT_SANDBOX_DEPLOYER=$deployer; else unset KIT_SANDBOX_DEPLOYER; fi
   SANDBOX_DIR="$KIT_CONFIG_DIR/sandbox"
-  if [ -f "$SANDBOX_DIR/sandbox.env" ]; then
-    set -a
-    # shellcheck disable=SC1091
-    . "$SANDBOX_DIR/sandbox.env"
-    set +a
-  fi
   SANDBOX_WORK="$SANDBOX_DIR/.work"
-  local name
+  # The folder's name alone would give two checkouts called `app` one
+  # sandbox (its server, registry, and what hooks name after it): a short
+  # hash of the path tells them apart. A sandbox made before keeps its name
+  # (.work/name) until reset.
   name=$(kit_conf KIT_SANDBOX_NAME "")
-  [ -n "$name" ] || name=$(basename "$KIT_PROJECT_DIR")
+  if [ -z "$name" ] && [ -s "$SANDBOX_WORK/name" ]; then
+    name=$(cat "$SANDBOX_WORK/name")
+  elif [ -z "$name" ] && [ -f "$SANDBOX_WORK/deployed" ]; then
+    name=$(basename "$KIT_PROJECT_DIR")
+  elif [ -z "$name" ]; then
+    name="$(basename "$KIT_PROJECT_DIR")-$(printf '%s' "$KIT_PROJECT_DIR" | cksum | awk '{ printf "%06x", $1 % 16777216 }')"
+  fi
   SANDBOX_NAME=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | sed 's/-*$//')
   SANDBOX_SERVER="kit-sandbox-$SANDBOX_NAME-server"
   SANDBOX_REGISTRY="kit-sandbox-$SANDBOX_NAME-registry"
@@ -83,11 +93,20 @@ kit_sandbox_deployer() {
   # unless KIT_SANDBOX_NOTIFY is on.
   env+=("KIT_SMOKE_URLS_SANDBOX=${KIT_SMOKE_URLS_SANDBOX:-}")
   kit_is_true "$(kit_conf KIT_SANDBOX_NOTIFY false)" || env+=(KIT_NOTIFY_LEVELS=)
+  # The config's ERB reads these (kit init's template); the overlay replaces
+  # the values, but ENV.fetch fails before that when they're unset.
+  [ -n "${KIT_HOSTS+set}" ] || env+=(KIT_HOSTS=127.0.0.1)
+  [ -n "${KIT_DOMAIN+set}" ] || env+=(KIT_DOMAIN=localhost)
+  [ -n "${KIT_REGISTRY_USER+set}" ] || env+=(KIT_REGISTRY_USER=sandbox)
   for assign in $(kit_words "$(kit_conf KIT_SANDBOX_ENV "")"); do
     case $assign in *=*) env+=("$assign") ;; *) kit_die "KIT_SANDBOX_ENV: '$assign' isn't NAME=value" ;; esac
   done
 
   if [ "${KIT_SANDBOX_DEPLOYER:-docker}" = local ]; then
+    # Nothing to mount over it here: its settings are in this environment
+    # already, and the kit started below would read the file again.
+    [ ! -f "$KIT_CONFIG_DIR/kit.local.env" ] ||
+      kit_die "KIT_SANDBOX_DEPLOYER=local would give the sandbox the real server's settings ($KIT_CONFIG_DIR/kit.local.env): move that file away, or unset KIT_SANDBOX_DEPLOYER"
     env "${env[@]}" "$@"
     return
   fi
@@ -118,20 +137,28 @@ kit_sandbox_kamal_config() {
 }
 
 # kit_sandbox_check_target CONFIG: refuses unless Kamal would deploy the
-# sandbox destination of CONFIG to this machine's sandbox server, with
-# images from the sandbox's registry.
+# sandbox destination of CONFIG to this machine's sandbox server, directly
+# (no SSH proxy: the overlay's merge keeps the config's own, and
+# "127.0.0.1" through a production bastion is the bastion's), with images
+# from the sandbox's registry.
 kit_sandbox_check_target() {
-  local config=$1 out hosts port repository host bad=""
+  local config=$1 out hosts port proxy ssh_config repository host bad=""
   out=$(kit_sandbox_kamal_config "$config") ||
     kit_die "could not read $config for the sandbox destination (kit sandbox init writes $(kit_sandbox_overlay "$config"))"
   hosts=$(kit_kamal_config_get hosts "$out") || exit 1
   port=$(kit_kamal_config_get ssh_options.port "$out") || exit 1
+  proxy=$(kit_kamal_config_get ssh_options.proxy "$out") || exit 1
+  ssh_config=$(kit_kamal_config_get ssh_options.config "$out") || exit 1
   repository=$(kit_kamal_config_get repository "$out") || exit 1
   [ -n "$hosts" ] || bad="no hosts"
   for host in $hosts; do
     [ "$host" = 127.0.0.1 ] || bad="$bad host $host"
   done
   [ "$port" = "$SANDBOX_SSH_PORT" ] || bad="$bad ssh port ${port:-22} (not $SANDBOX_SSH_PORT)"
+  # ssh: proxy / proxy_command (Kamal prints both as its proxy).
+  [ -z "$proxy" ] || bad="$bad ssh proxy ($(printf '%s' "$proxy" | tr '\n' ' ' | sed 's/ *$//'))"
+  # ssh: config naming a file, which could send 127.0.0.1 anywhere.
+  case $ssh_config in '' | true | false) ;; *) bad="$bad ssh config file $ssh_config" ;; esac
   case $repository in "$SANDBOX_REGISTRY_ADDR"/*) ;; *) bad="$bad registry of $repository" ;; esac
   if [ -n "$bad" ]; then
     kit_die "$config's sandbox destination doesn't point at this machine's sandbox (${bad# }): nothing deployed. See $(kit_sandbox_overlay "$config")"
@@ -199,15 +226,17 @@ _sbx_sshd_answers() {
   case $banner in SSH-2.0-*) return 0 ;; *) return 1 ;; esac
 }
 
-# kit_sandbox_hook NAME: the project's .kamal/sandbox/NAME, if it has one.
+# kit_sandbox_hook NAME: the project's .kamal/sandbox/NAME, if it has one,
+# run from the project's folder wherever `kit sandbox` was started.
 kit_sandbox_hook() {
   local hook="$SANDBOX_DIR/$1"
   [ -x "$hook" ] || return 0
   kit_info "sandbox: $1"
-  KIT_SANDBOX_WORK=$SANDBOX_WORK KIT_SANDBOX_SERVER_DIR="$SANDBOX_WORK/server" \
+  (cd "$KIT_PROJECT_DIR" &&
+    KIT_SANDBOX_WORK=$SANDBOX_WORK KIT_SANDBOX_SERVER_DIR="$SANDBOX_WORK/server" \
     KIT_SANDBOX_SERVER_PATH=$SANDBOX_SERVER_PATH KIT_SANDBOX_NAME=$SANDBOX_NAME \
     KIT_SANDBOX_VERSION=${SANDBOX_VERSION:-} KIT_SANDBOX_REGISTRY=$SANDBOX_REGISTRY_ADDR \
-    "$hook" || {
+    "$hook") || {
     # urls only prints where things are: its failing stops nothing.
     [ "$1" = urls ] && kit_warn "sandbox: .kamal/sandbox/urls failed" && return 0
     kit_die "sandbox: .kamal/sandbox/$1 failed"
@@ -215,13 +244,21 @@ kit_sandbox_hook() {
 }
 
 # kit_sandbox_next_version: sandbox-1, sandbox-2… (images of the working
-# tree, uncommitted changes included, so never a commit's name).
+# tree, uncommitted changes included, so never a commit's name). A number is
+# never given twice: its tag may be deployed. version.N is created only if
+# it isn't there, so two deploys at once can't both take N.
 kit_sandbox_next_version() {
-  local n=0
-  [ -f "$SANDBOX_WORK/version" ] && n=$(cat "$SANDBOX_WORK/version")
-  kit_is_int "$n" || n=0
+  local n=0 file="$SANDBOX_WORK/version"
+  if [ -f "$file" ]; then
+    n=$(cat "$file")
+    kit_is_int "$n" || kit_die "$file holds no number ('$n'): write the last sandbox-N there (docker images), or kit sandbox reset"
+  fi
   n=$((n + 1))
-  printf '%s\n' "$n" >"$SANDBOX_WORK/version"
+  until (set -C && : >"$file.$n") 2>/dev/null; do
+    [ -e "$file.$n" ] || kit_die "can't write in $SANDBOX_WORK"
+    n=$((n + 1))
+  done
+  { printf '%s\n' "$n" >"$file.new.$n" && mv -f "$file.new.$n" "$file"; } || kit_die "can't write $file"
   printf 'sandbox-%s\n' "$n"
 }
 
@@ -292,6 +329,7 @@ kit_sandbox_up() {
   local config
   kit_require ssh-keygen
   mkdir -p "$SANDBOX_WORK"
+  [ -s "$SANDBOX_WORK/name" ] || printf '%s\n' "$SANDBOX_NAME" >"$SANDBOX_WORK/name"
   kit_sandbox_image
   kit_sandbox_ssh_key
   kit_sandbox_registry_up
@@ -412,8 +450,18 @@ kit_sandbox_role_container() {
   printf '%s\n' "$id"
 }
 
+# Whether this checkout has a sandbox. Without one, the containers its
+# services' labels and the proxy's port match are another checkout's (or, on
+# a server, the real kamal-proxy).
+_sbx_here() {
+  [ -s "$SANDBOX_WORK/name" ] || [ -f "$SANDBOX_WORK/deployed" ] ||
+    _sbx_exists "$SANDBOX_SERVER" || _sbx_exists "$SANDBOX_REGISTRY"
+}
+
 kit_sandbox_down() {
-  local ids
+  local ids name
+  _sbx_here || { kit_info "no sandbox here: nothing to stop" && return 0; }
+  mkdir -p "$SANDBOX_WORK"
   ids=$(kit_sandbox_containers) || exit 1
   if [ -n "$ids" ]; then printf '%s\n' "$ids"; fi >"$SANDBOX_WORK/stopped.new"
   if [ -s "$SANDBOX_WORK/stopped.new" ]; then
@@ -427,20 +475,31 @@ kit_sandbox_down() {
   proxy=$(kit_sandbox_proxy)
   [ -z "$proxy" ] || _sbx_docker stop "$proxy" >/dev/null
   kit_sandbox_hook services-down
-  _sbx_docker stop "$SANDBOX_SERVER" "$SANDBOX_REGISTRY" >/dev/null 2>&1 || true
+  for name in "$SANDBOX_SERVER" "$SANDBOX_REGISTRY"; do
+    ! _sbx_running "$name" || _sbx_docker stop "$name" >/dev/null ||
+      kit_die "$name didn't stop: the sandbox isn't down"
+  done
   kit_ok "sandbox down (its data kept; kit sandbox up to start it again, reset to wipe it)"
 }
 
 kit_sandbox_reset() {
-  local ids proxy
+  local ids proxy name
+  _sbx_here || { kit_info "no sandbox here: nothing to remove" && return 0; }
   ids=$(_sbx_ps -aq) || exit 1
   # shellcheck disable=SC2086 # one id per word
   [ -z "$ids" ] || _sbx_docker rm -f $ids >/dev/null
   proxy=$(kit_sandbox_proxy)
   [ -z "$proxy" ] || _sbx_docker rm -f "$proxy" >/dev/null
   kit_sandbox_hook reset
-  _sbx_docker rm -f "$SANDBOX_SERVER" "$SANDBOX_REGISTRY" >/dev/null 2>&1 || true
-  _sbx_docker volume rm "$SANDBOX_REGISTRY" >/dev/null 2>&1 || true
+  # The work files go last: they name the sandbox, for another try.
+  for name in "$SANDBOX_SERVER" "$SANDBOX_REGISTRY"; do
+    ! _sbx_exists "$name" || _sbx_docker rm -f "$name" >/dev/null ||
+      kit_die "$name isn't removed: the sandbox isn't reset"
+  done
+  if _sbx_docker volume inspect "$SANDBOX_REGISTRY" >/dev/null 2>&1; then
+    _sbx_docker volume rm "$SANDBOX_REGISTRY" >/dev/null ||
+      kit_die "the registry's images (the volume $SANDBOX_REGISTRY) aren't removed: the sandbox isn't reset"
+  fi
   rm -rf "$SANDBOX_WORK"
   kit_ok "sandbox reset: its containers, registry and work files are gone"
 }

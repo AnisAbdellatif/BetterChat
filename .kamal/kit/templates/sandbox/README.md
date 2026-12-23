@@ -17,7 +17,8 @@ services on localhost. The kit's docs/sandbox.md explains it all.
 2. Each Kamal config's sandbox overlay (`<config>.sandbox.yml`, written by
    `kit sandbox init` next to it): add what a role needs only locally.
 3. The hooks your project needs. Rename `X.example` to `X` and make it
-   executable (`chmod +x`); each runs on this machine, with:
+   executable (`chmod +x`); each runs on this machine, from the project's
+   folder, with:
 
    | Variable | |
    |---|---|
