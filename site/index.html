@@ -63,9 +63,9 @@
   /* "Scroll back through history" off: the list is always pinned to the
      newest message and can't be scrolled. */
   body.no-scrollback #messages { overflow-y: hidden; }
-  /* Room for the pinned banner, at its real height (app.js keeps --pin-height
-     current), so a long pin never covers the first messages. */
-  body.has-pin #messages { padding-top: calc(var(--pin-height, 2.6em) + 12px); }
+  /* Room for the bars above the chat, at their real height (app.js keeps
+     --bars-height current), so a long pin never covers the first messages. */
+  body.has-bars #messages { padding-top: calc(var(--bars-height, 2.6em) + 12px); }
 
   .msg { padding: 2px 4px; border-radius: 4px; transition: opacity 0.4s; }
   /* Also held while a button in its action bar has the keyboard, so the row
@@ -130,12 +130,12 @@
   body.user-cards .msg > .user,
   body.user-cards .reply > .user,
   body.user-cards .event > .user,
-  body.user-cards #pinned .user,
+  body.user-cards #topBars .user,
   body.user-cards .mention { cursor: pointer; }
   body.user-cards .msg > .user:hover,
   body.user-cards .reply > .user:hover,
   body.user-cards .event > .user:hover,
-  body.user-cards #pinned .user:hover,
+  body.user-cards #topBars .user:hover,
   body.user-cards .mention:hover { text-decoration: underline; }
   .sep { color: #adadb8; }
 
@@ -496,14 +496,83 @@
   .event.mod { border-left-color: #ff6b6b; background: rgba(255, 107, 107, 0.08); color: #adadb8; font-style: italic; }
   .event.fade { opacity: 0; }
 
-  /* Pinned message banner */
-  #pinned {
+  /* What sits above the chat: the top gifters, then the pinned message. */
+  #topBars {
     position: fixed;
     top: 6px;
     left: 8px;
     right: 44px;
     z-index: 5;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  /* Top gifters: one line while collapsed, the whole board when opened. */
+  #leaderboard {
+    border-radius: 6px;
+    background: #1b2126;
+    border: 1px solid #2f3a41;
+    font-size: var(--chat-font-size);
+    font-family: var(--chat-font-family);
+    line-height: 1.5;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  }
+  #leaderboard[hidden], #boardBody[hidden] { display: none; }
+  #boardToggle {
     box-sizing: border-box;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    background: none;
+    border: none;
+    border-radius: 6px;
+    color: #efeff1;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  #boardToggle:focus-visible { outline: 2px solid #53fc18; outline-offset: -2px; }
+  #boardToggle svg { flex: 0 0 auto; width: 14px; height: 14px; color: #adadb8; transition: transform 0.15s; }
+  #boardToggle:hover svg { color: #efeff1; }
+  #boardToggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+  #boardSummary { flex: 1 1 auto; min-width: 0; display: flex; gap: 10px; }
+  #boardSummary .leader { min-width: 0; display: flex; gap: 5px; }
+  #boardSummary .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+  #leaderboard .amount { flex: 0 0 auto; color: #53fc18; font-variant-numeric: tabular-nums; }
+  #boardBody { padding: 0 10px 8px; }
+  .board-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+  .board-picks button, .board-picks select {
+    background: #22282d;
+    border: 1px solid #2f3a41;
+    border-radius: 5px;
+    color: #adadb8;
+    font: inherit;
+    font-size: 11px;
+    padding: 3px 8px;
+    cursor: pointer;
+  }
+  .board-picks button[hidden] { display: none; }
+  .board-picks button[aria-pressed="true"] { color: #efeff1; border-color: #53fc18; }
+  .board-picks select { margin-left: auto; }
+  #boardRows {
+    list-style: none;
+    margin: 6px 0 0;
+    padding: 0;
+    max-height: min(40vh, 15em);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  }
+  #boardRows li { display: flex; gap: 8px; }
+  #boardRows .rank { flex: 0 0 auto; width: 1.5em; text-align: right; color: #adadb8; }
+  #boardRows .who { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #boardRows .none { color: #adadb8; }
+
+  /* Pinned message banner */
+  #pinned {
     display: flex;
     align-items: flex-start;
     gap: 8px;
@@ -681,7 +750,7 @@
   body.overlay .msg:hover { background: none; }
   body.overlay #statusPill { display: none; }
   body.overlay .event, body.overlay #pinned { text-shadow: none; }
-  body.overlay #pinned { right: 8px; }
+  body.overlay #topBars { right: 8px; }
 
   /* Settings ------------------------------------------------------------ */
   /* The controls in the top-right corner, stacked. A flex column rather than
@@ -998,6 +1067,26 @@
 </style>
 </head>
 <body>
+  <div id="topBars">
+  <div id="leaderboard" hidden role="region" aria-label="Top gifters">
+    <button id="boardToggle" type="button" aria-controls="boardBody">
+      <span id="boardSummary"></span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+    </button>
+    <div id="boardBody" hidden>
+      <div class="board-picks">
+        <button type="button" data-board="gifts">Gifted subs</button>
+        <button type="button" data-board="kicks">Kicks</button>
+        <select id="boardPeriod" aria-label="Period">
+          <option value="week">This week</option>
+          <option value="month">This month</option>
+          <option value="all">All time</option>
+        </select>
+      </div>
+      <ol id="boardRows"></ol>
+    </div>
+  </div>
+
   <div id="pinned" hidden>
     <span class="pin-icon">📌</span>
     <div class="pin-body"><span class="pin-label">Pinned</span><span id="pinContent"></span></div>
@@ -1006,6 +1095,7 @@
          apart, hence the word rather than another glyph. -->
     <button id="unpinMsg" type="button" title="Unpin for everyone" aria-label="Unpin for everyone">Unpin</button>
     <button id="closePin" type="button" title="Hide pinned message" aria-label="Hide pinned message">&minus;</button>
+  </div>
   </div>
 
   <div id="messages"></div>
@@ -1224,6 +1314,22 @@
               <div class="desc">Timeouts, bans, unbans and chat clears as lines in the chat.</div></span>
             <input type="checkbox" data-setting="showModeration" /><span class="switch"></span>
           </label>
+        </div>
+
+        <div class="setting">
+          <div class="section-title">Top gifters</div>
+          <label class="toggle-row" style="margin-top: 8px">
+            <span><span class="label">Show top gifters above the chat</span>
+              <div class="desc">Who gifted the most subs and sent the most Kicks: this week, this month and all time.</div></span>
+            <input type="checkbox" data-setting="showLeaderboard" /><span class="switch"></span>
+          </label>
+          <div class="sub-toggle" data-sub="showLeaderboard">
+            <label class="toggle-row">
+              <span><span class="label">Collapsed</span>
+                <div class="desc">One line with the leaders. Click it to open the full list.</div></span>
+              <input type="checkbox" data-setting="collapseLeaderboard" /><span class="switch"></span>
+            </label>
+          </div>
         </div>
 
         <div class="setting">
