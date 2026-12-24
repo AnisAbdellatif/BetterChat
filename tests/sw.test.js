@@ -13,7 +13,7 @@ function worker() {
   const handlers = {};
   const stored = new Map();
   const net = { respond: null };
-  const keyOf = (r) => (typeof r === 'string' ? r : new URL(r.url).pathname);
+  const keyOf = (r) => (typeof r === 'string' ? r : r.url.replace('https://chat.test', ''));
   const cache = {
     match: async (r) => stored.get(keyOf(r))?.clone(),
     put: async (r, res) => { stored.set(keyOf(r), res); },
@@ -57,6 +57,7 @@ test('sw: page and scripts come from the network, and from the cache when it fai
     assert.equal(await get('/app.js'), 'new');
   }
   net.respond = failures[1];
+  assert.equal(await get('/app.js?v=abc'), 'new', 'the copy is found whatever build the page names');
   await assert.rejects(get('/never-seen.js'), TypeError);
 });
 
