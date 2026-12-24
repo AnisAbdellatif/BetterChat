@@ -563,11 +563,12 @@ extension on purpose, so there is no setting for it.
   subscription, gift, host and stream live / offline follow Kick's documented
   payloads. Add `?debug=1` to log events the page doesn't recognize to the
   browser console.
-- The site has no build step, so script names never change; the server
-  sends `must-revalidate` for files and `no-cache` for the page, and
-  Cloudflare honors that. Because the names never change, a long `max-age`
-  is not an option - it would pin viewers to stale JS with no way to break
-  out. Versioning lives in the service worker instead.
+- The site has no build step, so script names never change. The server sends
+  `must-revalidate` for files, but Cloudflare's Browser Cache TTL turns that
+  into `max-age=14400` for the scripts (not for `defaults.json`), so a browser
+  may keep one for 4 hours. The server therefore writes the build hash into the
+  page's script addresses (`/app.js?v=<hash>`) and sends the page `no-cache`:
+  a new page never runs an old script.
 
 ## Trademarks
 

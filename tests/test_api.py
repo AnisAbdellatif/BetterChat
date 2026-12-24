@@ -265,6 +265,26 @@ def test_service_worker_gets_the_site_build_written_in(site):
         assert c.get("/sw.js").text != first.text, "and so is a new one"
 
 
+def test_page_names_its_scripts_by_build(site):
+    """Cloudflare lets browsers keep a script for hours, so a new page has to
+    ask for it under a new address."""
+    (site / "index.html").write_text(
+        '<script src="/app.js"></script><script src="https://x.test/y.js"></script>'
+    )
+    app = create_app(Stats(path=None), sample_loop=False)
+    with TestClient(app) as c:
+        build = c.get("/api/build").json()["build"]
+        page = f'<script src="/app.js?v={build}"></script><script src="https://x.test/y.js"></script>'
+        for path in ("/", "/xqc", "/index.html"):
+            assert c.get(path).text == page
+        assert c.get(f"/app.js?v={build}").text == "// js"
+
+        (site / "app.js").write_text("// js, edited")
+        moved = c.get("/api/build").json()["build"]
+        assert moved != build
+        assert f'/app.js?v={moved}"' in c.get("/xqc").text
+
+
 def test_service_worker_is_404_without_one(client):
     assert client.get("/sw.js").status_code == 404
 

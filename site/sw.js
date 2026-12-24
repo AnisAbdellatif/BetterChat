@@ -94,5 +94,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  event.respondWith(networkFirst(request, request.mode === 'navigate' ? SHELL : request));
+  // Kept by path: the page asks for its scripts as /app.js?v=<build>.
+  event.respondWith(networkFirst(request, request.mode === 'navigate' ? SHELL : url.pathname));
 });
