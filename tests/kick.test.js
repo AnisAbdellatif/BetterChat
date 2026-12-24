@@ -402,3 +402,25 @@ test('parseContent: text and emotes, and a run of one emote combined', () => {
     'text between two copies keeps them apart'
   );
 });
+
+test('KickApi leaderboards: periods named, switched-off ones left out, an empty board null', async () => {
+  const answers = {
+    'https://kick.com/api/v2/channels/xqc/leaderboards': {
+      gifts: [{ user_id: 1, username: 'Eddie', quantity: 3752 }, { user_id: 2, quantity: 5 }],
+      gifts_enabled: true,
+      gifts_week: [],
+      gifts_week_enabled: true,
+      gifts_month: [{ user_id: 1, username: 'Eddie', quantity: 100 }],
+      gifts_month_enabled: false,
+    },
+    '/api/kicks/668': { kicks_gifts_week: [{ user_id: 3, username: 'bijan', quantity: 50 }] },
+    '/api/kicks/1': { kicks_gifts_week: [], kicks_gifts_month: [], kicks_gifts_lifetime: [] },
+  };
+  const api = new KickApi({
+    fetchImpl: async (url) => ({ ok: url in answers, status: url in answers ? 200 : 502, json: async () => answers[url] }),
+  });
+  assert.deepEqual(await api.giftBoard('xqc'), { week: [], all: [{ username: 'Eddie', amount: 3752 }] });
+  assert.deepEqual((await api.kicksBoard(668)).week, [{ username: 'bijan', amount: 50 }]);
+  assert.equal(await api.kicksBoard(1), null);
+  await assert.rejects(api.kicksBoard(2), /502/);
+});

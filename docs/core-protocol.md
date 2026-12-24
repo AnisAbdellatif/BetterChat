@@ -428,6 +428,7 @@ is lowercase; `count` is how many messages the session now holds for them
 
 The core reads these fields of the sanitized settings object; the rest are the
 host's (fonts, timestamps, `userCards`, `showPinned`, `collapsePinned`,
+`showLeaderboard`, `collapseLeaderboard`,
 `overlayFadeSec`, `stats`, ...).
 
 | Setting | Effect in the core |

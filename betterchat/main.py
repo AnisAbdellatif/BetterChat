@@ -6,6 +6,7 @@
     GET  /api/build          that same hash, for the About tab to show
     POST /api/beat           heartbeat from an open chat tab
     WS   /realtime           Kick's chat feed for one chatroom (relay.py)
+    GET  /api/kicks/<id>     a channel's Kicks leaderboards (kicks.py)
     GET  /admin              the stats board (HTTP Basic Auth)
     GET  /admin/api/stats    the JSON the board polls (HTTP Basic Auth)
     GET  /health             liveness
@@ -39,10 +40,11 @@ import secrets
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, status
+from fastapi import Depends, FastAPI, HTTPException, Path as PathParam, Query, Request, Response, WebSocket, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
+from .kicks import CACHE_SEC, KicksBoards
 from .relay import CLIENT_PING_SEC, Relay, frame
 from .stats import VALID_BUILDS, VALID_EVENTS, VALID_SOURCES, Stats
 
@@ -96,12 +98,18 @@ SW_BUILD_PLACEHOLDER = "'__BETTERCHAT_BUILD__'"
 basic_scheme = HTTPBasic(auto_error=False)
 
 
-def create_app(stats: Stats | None = None, sample_loop: bool = True, relay: Relay | None = None) -> FastAPI:
+def create_app(
+    stats: Stats | None = None,
+    sample_loop: bool = True,
+    relay: Relay | None = None,
+    kicks: KicksBoards | None = None,
+) -> FastAPI:
     stats = stats or Stats(path=os.environ.get("STATS_PATH", "data/stats.json"))
     relay = relay or Relay(
         max_feeds=int(os.environ.get("RELAY_MAX_FEEDS", "500")),
         max_clients=int(os.environ.get("RELAY_MAX_CLIENTS", "5000")),
     )
+    kicks = kicks or KicksBoards()
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -114,6 +122,7 @@ def create_app(stats: Stats | None = None, sample_loop: bool = True, relay: Rela
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
             await relay.aclose()
+            await kicks.aclose()
             stats.save()
 
     app = FastAPI(title="BetterChat", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -253,6 +262,14 @@ def create_app(stats: Stats | None = None, sample_loop: bool = True, relay: Rela
             relay.leave(feed, queue)
             with contextlib.suppress(Exception):
                 await ws.close()
+
+    # Kick's own answer, unwrapped; the page picks out what it draws.
+    @app.get("/api/kicks/{channel_id}")
+    async def kicks_board(channel_id: Annotated[int, PathParam(gt=0, lt=2**53)]) -> JSONResponse:
+        board = await kicks.get(channel_id)
+        if board is None:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Kick gave no leaderboard")
+        return JSONResponse(board, headers={"Cache-Control": f"public, max-age={CACHE_SEC}"})
 
     # ----------------------------------------------------------------- site --
 

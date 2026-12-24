@@ -145,6 +145,7 @@ BetterChatSettings.ready.then(function () {
     session.updateSettings(settings);
     restyleRows();
     applyPinVisibility();
+    applyBoards();
     applyBeats();
     showConsentIfUnanswered();
     updateJumpPill(); // scrollback may have just been turned off
@@ -179,8 +180,12 @@ BetterChatSettings.ready.then(function () {
       const live = settings.showPinned && pinnedActive;
       pinnedEl.hidden = !live || pinHidden;
       showPinBtn.hidden = !live || !pinHidden;
-      document.body.classList.toggle('has-pin', !pinnedEl.hidden);
+      fitBars();
     });
+  }
+
+  function fitBars() {
+    document.body.classList.toggle('has-bars', !pinnedEl.hidden || !boardEl.hidden);
   }
 
   // ---------------------------------------------------------------------
@@ -873,6 +878,7 @@ BetterChatSettings.ready.then(function () {
   const rowData = new WeakMap(); // element -> message row, kept only while posting to an embedder
   // The channel as Kick spells it, once the session has resolved it.
   let joinedSlug = null;
+  let joinedChannelId = null;
 
   function flushRows() {
     if (flushFrame) cancelAnimationFrame(flushFrame);
@@ -1025,6 +1031,8 @@ BetterChatSettings.ready.then(function () {
         return;
       case 'channel':
         joinedSlug = op.channel.slug;
+        joinedChannelId = op.channel.channelId;
+        refreshBoards();
         document.title = `${op.channel.slug} - BetterChat`;
         return;
       case 'history':
@@ -1677,9 +1685,10 @@ BetterChatSettings.ready.then(function () {
   // Everywhere a username is shown and is worth a card: the author of a
   // message, an @mention inside one, the user a reply is aimed at, the users
   // named in moderation lines (the one banned and the moderator who did it)
-  // and in sub / gift / host lines, and the author of the pinned message.
+  // and in sub / gift / host lines, the author of the pinned message, and the
+  // top gifters.
   const USER_TARGETS =
-    '.msg > .user, .mention, .reply > .user, .event > .user, #pinned .user';
+    '.msg > .user, .mention, .reply > .user, .event > .user, #topBars .user';
 
   // Mentions and reply lines carry the "@"; the card is looked up by the bare
   // name.
@@ -1699,9 +1708,7 @@ BetterChatSettings.ready.then(function () {
   }
 
   messagesEl.addEventListener('click', onUsernameClick);
-  // The banner is built further down the file, so it is looked up here rather
-  // than through the variable that does not exist yet.
-  document.getElementById('pinned').addEventListener('click', onUsernameClick);
+  document.getElementById('topBars').addEventListener('click', onUsernameClick);
 
   document.addEventListener('mousedown', (e) => {
     if (userCardEl.hidden) return;
@@ -2281,14 +2288,15 @@ BetterChatSettings.ready.then(function () {
   const pinContent = document.getElementById('pinContent');
   const showPinBtn = document.getElementById('showPin');
 
-  // The list's top padding follows the banner's real height, so a pin that
-  // runs to several lines never sits over the first messages.
+  // The list's top padding follows the real height of the bars above it, so a
+  // pin that runs to several lines never sits over the first messages.
   if (typeof ResizeObserver === 'function') {
+    const barsEl = document.getElementById('topBars');
     new ResizeObserver(() => {
       keepingView(() => {
-        document.documentElement.style.setProperty('--pin-height', `${pinnedEl.offsetHeight}px`);
+        document.documentElement.style.setProperty('--bars-height', `${barsEl.offsetHeight}px`);
       });
-    }).observe(pinnedEl);
+    }).observe(barsEl);
   }
   let pinnedActive = false;
   // Collapsed rather than dismissed: the pin is still live and can be brought
@@ -2345,6 +2353,115 @@ BetterChatSettings.ready.then(function () {
   showPinBtn.addEventListener('click', () => {
     pinHidden = false;
     applyPinVisibility();
+  });
+
+  // ---------------------------------------------------------------------
+  // Top gifters
+  // ---------------------------------------------------------------------
+
+  const BOARD_REFRESH_MS = 2 * 60000;
+  const BOARD_ICONS = { gifts: '🎁', kicks: '💚' };
+  const BOARD_NAMES = { gifts: 'Gifted subs', kicks: 'Kicks' };
+
+  const boardEl = document.getElementById('leaderboard');
+  const boardToggle = document.getElementById('boardToggle');
+  const boardSummary = document.getElementById('boardSummary');
+  const boardBody = document.getElementById('boardBody');
+  const boardPeriodEl = document.getElementById('boardPeriod');
+  const boardRows = document.getElementById('boardRows');
+  const boardKindButtons = [...boardEl.querySelectorAll('[data-board]')];
+
+  const kickApi = new BetterChatKick.KickApi({ baseUrl: CONFIG.kickApiBase });
+  // Each {week, month, all}, or null when nobody is on it (kick.js).
+  const boards = { gifts: null, kicks: null };
+  let boardsAsked = false;
+  // What the viewer picked. Until then, the first that has anyone on it.
+  let boardKind = null;
+  let boardPeriod = null;
+
+  async function refreshBoards() {
+    if (!joinedSlug || !settings.showLeaderboard || overlayMode) return;
+    boardsAsked = true;
+    const [gifts, kicks] = await Promise.allSettled([
+      kickApi.giftBoard(joinedSlug),
+      kickApi.kicksBoard(joinedChannelId),
+    ]);
+    // A failed request leaves what is on screen; the next one tries again.
+    if (gifts.status === 'fulfilled') boards.gifts = gifts.value;
+    if (kicks.status === 'fulfilled') boards.kicks = kicks.value;
+    applyBoards();
+  }
+
+  setInterval(() => {
+    if (!document.hidden) refreshBoards();
+  }, BOARD_REFRESH_MS);
+
+  function applyBoards() {
+    if (!boardsAsked) refreshBoards(); // just switched on
+    const kinds = Object.keys(boards).filter((kind) => boards[kind]);
+    keepingView(() => {
+      boardEl.hidden = !settings.showLeaderboard || overlayMode || !kinds.length;
+      if (!boardEl.hidden) drawBoards(kinds);
+      fitBars();
+    });
+  }
+
+  function drawBoards(kinds) {
+    const open = !settings.collapseLeaderboard;
+    boardToggle.setAttribute('aria-expanded', String(open));
+    boardBody.hidden = !open;
+    boardSummary.replaceChildren();
+    if (!open) {
+      // The leaders of the shortest period anyone gifted in.
+      const lead = [...boardPeriodEl.options].find((o) => kinds.some((kind) => (boards[kind][o.value] || []).length));
+      boardToggle.title = `Top gifters: ${lead.textContent.toLowerCase()}`;
+      for (const kind of kinds) {
+        const top = (boards[kind][lead.value] || [])[0];
+        if (!top) continue;
+        const leader = el('span', 'leader');
+        const mark = el('span', '', BOARD_ICONS[kind]);
+        mark.setAttribute('role', 'img');
+        mark.setAttribute('aria-label', BOARD_NAMES[kind]);
+        leader.append(mark, el('span', 'name', top.username), el('span', 'amount', top.amount.toLocaleString()));
+        boardSummary.appendChild(leader);
+      }
+      return;
+    }
+
+    boardToggle.title = '';
+    boardSummary.textContent = 'Top gifters';
+    const kind = kinds.includes(boardKind) ? boardKind : kinds[0];
+    for (const btn of boardKindButtons) {
+      btn.hidden = !kinds.includes(btn.dataset.board);
+      btn.setAttribute('aria-pressed', String(btn.dataset.board === kind));
+    }
+    const board = boards[kind];
+    for (const option of boardPeriodEl.options) option.hidden = option.disabled = !board[option.value];
+    const period = board[boardPeriod] ? boardPeriod : Object.keys(board).find((p) => board[p].length);
+    boardPeriodEl.value = period;
+    boardRows.replaceChildren(...board[period].map((entry, at) => {
+      const row = el('li');
+      const who = el('span', 'who');
+      who.appendChild(el('span', 'user', entry.username));
+      row.append(el('span', 'rank', String(at + 1)), who, el('span', 'amount', entry.amount.toLocaleString()));
+      return row;
+    }));
+    if (!board[period].length) boardRows.appendChild(el('li', 'none', 'Nobody yet'));
+  }
+
+  // Kept as a setting, so the panel comes back the way it was left.
+  boardToggle.addEventListener('click', () => {
+    replaceSettings({ ...settings, collapseLeaderboard: !settings.collapseLeaderboard });
+  });
+  for (const btn of boardKindButtons) {
+    btn.addEventListener('click', () => {
+      boardKind = btn.dataset.board;
+      applyBoards();
+    });
+  }
+  boardPeriodEl.addEventListener('change', () => {
+    boardPeriod = boardPeriodEl.value;
+    applyBoards();
   });
 
   // ---------------------------------------------------------------------

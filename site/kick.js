@@ -263,6 +263,21 @@
 
   const MAX_CACHE_ENTRIES = 200;
 
+  // A gifting leaderboard, {week, month, all} of [{username, amount}] with the
+  // biggest first, from `keys` naming each period's list in Kick's answer. A
+  // period the channel has switched off is left out, and a board nobody is on
+  // is null: there is nothing to draw.
+  function parseBoard(raw, keys) {
+    const board = {};
+    for (const [period, key] of Object.entries(keys)) {
+      if (!raw || raw[`${key}_enabled`] === false) continue;
+      board[period] = list(raw[key])
+        .filter((r) => r && str(r.username) && integer(r.quantity) > 0)
+        .map((r) => ({ username: r.username, amount: integer(r.quantity) }));
+    }
+    return Object.values(board).some((rows) => rows.length) ? board : null;
+  }
+
   class KickApi {
     // `fetchImpl` and `now` default to the browser's own. A host without them
     // passes its own: fetchImpl(url, init) only has to answer a GET with
@@ -278,8 +293,12 @@
       this.cache = new Map(); // key -> {value, expiresAt}
     }
 
-    async get(path) {
-      const res = await this.fetch(`${this.baseUrl}${path}`, { headers: { accept: 'application/json' } });
+    get(path) {
+      return this.read(`${this.baseUrl}${path}`);
+    }
+
+    async read(url) {
+      const res = await this.fetch(url, { headers: { accept: 'application/json' } });
       if (res.status === 404) throw new KickApiError('not found', 404);
       if (!res.ok) throw new KickApiError(`Kick API returned ${res.status}`, res.status);
       const body = await res.json();
@@ -368,6 +387,19 @@
           throw e;
         }
       });
+    }
+
+    // Who gifted the most subs.
+    async giftBoard(channelSlug) {
+      const raw = await this.get(`/channels/${encodeURIComponent(channelSlug)}/leaderboards`);
+      return parseBoard(raw, { week: 'gifts_week', month: 'gifts_month', all: 'gifts' });
+    }
+
+    // Who sent the most Kicks. Kick answers this one for kick.com alone, so it
+    // comes through this page's own server (betterchat/kicks.py).
+    async kicksBoard(channelId) {
+      const raw = await this.read(`/api/kicks/${encodeURIComponent(channelId)}`);
+      return parseBoard(raw, { week: 'kicks_gifts_week', month: 'kicks_gifts_month', all: 'kicks_gifts_lifetime' });
     }
 
     userCard(channelSlug, username) {
