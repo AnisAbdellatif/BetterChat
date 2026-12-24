@@ -95,6 +95,60 @@ def test_realtime_turns_away_past_the_cap(tmp_path, site):
                 assert getattr(caught.value, "code", None) == 1013
 
 
+def test_realtime_caps_one_address_and_not_the_others(tmp_path, site):
+    client, hub = make_client(tmp_path, FakeUpstream(), max_per_address=1)
+
+    def first_frame(chatroom, address):
+        headers = {"CF-Connecting-IP": address}
+        with client.websocket_connect(f"/realtime?chatroom={chatroom}", headers=headers) as ws:
+            return json.loads(ws.receive_text())["event"]
+
+    with client:
+        with client.websocket_connect("/realtime?chatroom=1", headers={"CF-Connecting-IP": "2001:db8::1"}) as a:
+            a.receive_text()
+            with pytest.raises(Exception) as caught:
+                first_frame(1, "2001:db8::2")  # the same /64
+            assert getattr(caught.value, "code", None) == 1013
+            assert first_frame(1, "203.0.113.7") == "relay:connected"
+            assert first_frame(1, "::ffff:203.0.113.7") == "relay:connected"
+            assert [set(f.addresses) for f in hub.feeds.values()] == [{"2001:db8::/64"}]
+
+
+def test_an_address_cannot_fill_the_feeds_by_hopping(monkeypatch):
+    monkeypatch.setattr(relay_mod, "LINGER_SEC", 0.05)
+
+    async def scenario():
+        hub = Relay(upstream=FakeUpstream(), max_per_address=2)
+        for chatroom in (1, 2):
+            hub.leave(*hub.join(chatroom, None, "a"), "a")
+        assert hub.join(3, None, "a") is None  # both feeds linger on its account
+        hub.leave(*hub.join(1, None, "a"), "a")  # a reload of one of them does not add to it
+
+        joined = hub.join(1, None, "b")  # someone else takes one over
+        hub.leave(*hub.join(3, None, "a"), "a")
+        hub.leave(*joined, "b")
+        assert [dict(f.addresses) for f in hub.feeds.values()] == [{"b": 1}, {"a": 1}, {"a": 1}]
+
+        await asyncio.sleep(0.1)
+        assert hub.snapshot() == {"feeds": 0, "clients": 0}
+        await hub.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_an_address_gets_so_many_different_chats():
+    async def scenario():
+        hub = Relay(upstream=FakeUpstream(), max_chats_per_address=2)
+        assert hub.join(1, None, "a") and hub.join(2, None, "a")
+        assert hub.join(3, None, "a") is None
+        assert hub.join(2, None, "a")  # another viewer of a chat it has open
+        assert hub.join(3, None, "b")
+        assert hub.join(3, None, "a") is None  # someone else's chat counts too
+        await hub.aclose()
+
+    asyncio.run(scenario())
+
+
 def test_feed_lingers_then_retires(monkeypatch):
     monkeypatch.setattr(relay_mod, "LINGER_SEC", 0.05)
 
@@ -373,3 +427,30 @@ def test_kick_upstream_takes_a_terminal_disconnect_and_ordinary_socket_closes():
 
     drop, _states, _events, _ids = run_against(dropped)
     assert (drop.code, drop.terminal, drop.retry_after_ms) == (1011, False, 0)
+
+
+def test_kick_upstream_reconnects_when_kick_refuses_the_chat():
+    """A refused chat feed ends the connection, so the feed tries again; the
+    other channels are extras, and one refused changes nothing."""
+
+    def refusing(channel):
+        async def kick(ws):
+            await ws.recv()
+            await ws.send(json.dumps({"id": 1, "connect": {"client": "c", "ping": 25}}))
+            subs = [json.loads(line) for line in (await ws.recv()).split("\n")]
+            for s in subs:
+                refused = s["subscribe"]["channel"] == channel
+                answer = {"error": {"code": 103, "message": "permission denied"}} if refused else {"subscribe": {}}
+                await ws.send(json.dumps({"id": s["id"], **answer}))
+            await asyncio.sleep(0.2)
+            await ws.close(1011, "")
+
+        return kick
+
+    drop, states, _events, _ids = run_against(refusing("chatrooms.5.v2"))
+    assert states == []
+    assert (drop.code, drop.terminal) == (0, False)
+
+    drop, states, _events, _ids = run_against(refusing("channel_6"))
+    assert states == [True]
+    assert drop.code == 1011
