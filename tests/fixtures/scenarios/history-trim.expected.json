@@ -570,6 +570,9 @@
     "frame": "subscribed-chat"
   },
   {
+    "fetch": "/channels/668/messages"
+  },
+  {
     "ops": [
       {
         "op": "append",
@@ -622,6 +625,14 @@
           "r7",
           "r8"
         ]
+      }
+    ]
+  },
+  {
+    "ops": [
+      {
+        "op": "pin",
+        "pin": null
       }
     ]
   },

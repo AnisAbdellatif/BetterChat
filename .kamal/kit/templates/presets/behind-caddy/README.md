@@ -20,6 +20,11 @@ if the project has none yet.
 | `Caddyfile.container` | instead of the above, when Caddy runs in a container |
 | `kit.env` | appended to `.kamal/kit.env` (the smoke test URL) |
 
+The placeholders in `deploy.yml` are values of one deployment. To keep them
+out of the repository, read them with `ENV.fetch` as the `config/deploy.yml`
+of `kit init` does ([configuration.md](../../../docs/configuration.md#what-the-kamal-config-reads)),
+so each deployer's `kit setup` asks for them.
+
 ## Four things to get right
 
 1. **One kamal-proxy per server**, shared by every Kamal app deployed

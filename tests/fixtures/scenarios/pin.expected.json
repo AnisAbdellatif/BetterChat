@@ -211,6 +211,9 @@
     "frame": "subscribed-chat"
   },
   {
+    "fetch": "/channels/668/messages"
+  },
+  {
     "ops": [
       {
         "op": "append",
@@ -254,6 +257,35 @@
           "subscribed": true,
           "live": false,
           "joined": true
+        }
+      }
+    ]
+  },
+  {
+    "ops": [
+      {
+        "op": "pin",
+        "pin": {
+          "msgId": "p-1",
+          "username": "ModMike",
+          "color": "#E9113C",
+          "text": "rules: be nice [emote:37226:KEKW]",
+          "parts": [
+            {
+              "t": "text",
+              "text": "rules: be nice "
+            },
+            {
+              "t": "emote",
+              "id": "37226",
+              "name": "KEKW",
+              "url": "https://files.kick.com/emotes/37226/fullsize",
+              "count": 1
+            }
+          ],
+          "by": "ModMike",
+          "expiresAt": "2026-09-09T14:32:47.597067Z",
+          "durationMin": 1155
         }
       }
     ]

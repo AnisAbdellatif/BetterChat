@@ -333,9 +333,10 @@ nothing). Parts created afterwards already carry `verified: true`.
 The pinned message, or that there is none (unpinned, expired, or none on
 joining). Sent whether or not the viewer shows pins (`showPinned`): showing it,
 and whether a new pin starts collapsed (`collapsePinned`), is the host's call.
-Every `pin` op is a new pin as far as the host is concerned (the web page
-resets its collapsed state on each), and one is sent again after every
-reconnect. The core runs the expiry timer and sends `null` when it runs out.
+One is sent again each time the chat subscription is confirmed, on joining and
+after every reconnect. With the `msgId` already shown it is the same pin, so
+keep it collapsed if the viewer collapsed it. The core runs the expiry timer
+and sends `null` when it runs out.
 
 The pin on joining and after a reconnect comes from the same request to Kick
 as the history backfill. If that request fails, no `pin` op is sent at all:
@@ -433,7 +434,7 @@ host's (fonts, timestamps, `userCards`, `showPinned`, `collapsePinned`,
 
 | Setting | Effect in the core |
 | --- | --- |
-| `dedupe`, `dedupeWindowSec`, `dedupeRepeats` | repeat counting: once the same user has posted the same text (case and whitespace ignored) `dedupeRepeats` times within `dedupeWindowSec` seconds, further copies become `update { repeats }` on the last row instead of new rows |
+| `dedupe`, `dedupeWindowSec`, `dedupeRepeats` | repeat counting: once the same user has posted the same text (case and whitespace ignored) `dedupeRepeats` times within `dedupeWindowSec` seconds, further copies become `update { repeats }` on the last row instead of new rows, unless that row is marked deleted |
 | `collapseEmotes` | runs of one emote become one part with a `count`, and count as the same message for repeats. Affects rows parsed from then on. |
 | `mentionMe` | `mentionsMe` on message rows (updated on change) |
 | `monocolor`, `monocolorValue` | `color` on message rows and pins (rows updated on change) |
@@ -447,9 +448,9 @@ host's (fonts, timestamps, `userCards`, `showPinned`, `collapsePinned`,
 
 | Input | Operations |
 | --- | --- |
-| `start()` | line `joining <slug>...` (not in overlay), `status connecting`; then after resolving: `channel`; then the backfill batch: an `append` per recent message (oldest first, duplicates dropped), `pin` (or `pin null`), `trim` if over the limit - or no backfill batch at all if Kick's history request fails. An unknown channel instead gives an error line `no such channel: <slug>` (or `Kick API is unavailable`) and `status failed`. |
+| `start()` | line `joining <slug>...` (not in overlay), `status connecting`; then after resolving: `channel`; then the backfill batch: an `append` per recent message (oldest first, duplicates dropped), `pin` (or `pin null`), `trim` if over the limit - or no backfill batch at all if Kick's history request fails. An unknown channel instead gives an error line `no such channel: <slug>` and `status failed`. If Kick's API does not answer, an error line `Kick API is unavailable, retrying...` once (not in overlay), the status stays `connecting`, and the core asks again by itself (1 s doubling to 30 s) until it does. |
 | socket opens | `status subscribing` |
-| chat subscription confirmed | line `connected to <slug>'s chat` (and `<slug> is not live right now - you'll still see chat` when offline), `status`; on a later reconnect `reconnected to <slug>'s chat`, `status`, then a `pin` batch from Kick's history |
+| chat subscription confirmed | line `connected to <slug>'s chat` (and `<slug> is not live right now - you'll still see chat` when offline), `status`; on a later reconnect `reconnected to <slug>'s chat`, `status`. Either way then a second backfill batch from Kick's history, as on `start()`: an `append` per message sent while the feed was not up, then `pin` (or `pin null`). A live message that arrives during that request comes before the older ones it brings |
 | socket lost | if the chat was subscribed, `status subscribing`; then, in a second batch, error line `lost connection to Kick, reconnecting...` (if the socket had been open; not in overlay) and `status reconnecting` - or `status connecting` ("Connecting to Kick...") if the chat subscription had never been confirmed yet. The core reconnects with backoff by itself (1 s doubling to 30 s). |
 | chat message | in this order: `verify` if the sender is a name someone mentioned before they spoke, `history` if the sender is watched, then either `update { repeats }` for a counted repeat, or `verify` for a replied-to name awaiting one followed by the `append`; nothing at all for a duplicate id |
 | message deleted | `update { deleted: 'deleted' }` / `remove` / nothing |

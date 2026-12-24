@@ -144,6 +144,9 @@
     "frame": "subscribed-chat"
   },
   {
+    "fetch": "/channels/668/messages"
+  },
+  {
     "ops": [
       {
         "op": "append",
@@ -188,6 +191,14 @@
           "live": false,
           "joined": true
         }
+      }
+    ]
+  },
+  {
+    "ops": [
+      {
+        "op": "pin",
+        "pin": null
       }
     ]
   }

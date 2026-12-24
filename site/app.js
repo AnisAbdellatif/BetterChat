@@ -576,7 +576,7 @@ BetterChatSettings.ready.then(function () {
       // A static host with no /api/build, or offline on a first load.
       buildNoteEl.textContent = 'This copy does not report a build.';
     } else if (running && served && running !== served) {
-      buildNoteEl.textContent = `A newer build (${served}) is on the server. Reload twice, or close every tab, to move to it.`;
+      buildNoteEl.textContent = `A newer build (${served}) is on the server. Reload to move to it.`;
     } else if (running) {
       buildNoteEl.textContent = 'Up to date with the server.';
     } else {
@@ -2304,6 +2304,7 @@ BetterChatSettings.ready.then(function () {
   // the collapsePinned setting, so the viewer's choice never sticks to a pin
   // they have not seen.
   let pinHidden = false;
+  let pinShown = null; // its message id; the same pin comes again on a reconnect
   const unpinBtn = document.getElementById('unpinMsg');
 
   // A pin from the session. It also says when the pin runs out (a `pin` of
@@ -2318,10 +2319,11 @@ BetterChatSettings.ready.then(function () {
     pinContent.append(': ');
     renderParts(pinContent, pin.parts);
 
-    pinnedActive = true;
     // Each new pin starts in the state the viewer asked for: open, or
     // collapsed to the pin button under the gear.
-    pinHidden = settings.collapsePinned;
+    if (!pinnedActive || pin.msgId !== pinShown) pinHidden = settings.collapsePinned;
+    pinShown = pin.msgId;
+    pinnedActive = true;
     // A new pin is a new thing to unpin, whatever became of the last one.
     unpinBtn.disabled = false;
     applyPinVisibility();
@@ -2543,15 +2545,18 @@ BetterChatSettings.ready.then(function () {
     return beatsPossible && settings.stats === 'on';
   }
 
-  function tabId() {
+  // One per channel: duplicating a tab copies its sessionStorage, and two tabs
+  // on two channels under one id look like one viewer hopping between them.
+  function tabId(channelSlug) {
+    const key = `betterchat.tab.${channelSlug}`;
     if (cachedTabId) return cachedTabId;
     try {
-      let id = sessionStorage.getItem('betterchat.tab');
+      let id = sessionStorage.getItem(key);
       if (!id || !/^[a-z0-9-]{8,64}$/.test(id)) {
         const bytes = new Uint8Array(12);
         crypto.getRandomValues(bytes);
         id = 'tab-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-        sessionStorage.setItem('betterchat.tab', id);
+        sessionStorage.setItem(key, id);
       }
       cachedTabId = id;
     } catch (_e) {
@@ -2565,7 +2570,7 @@ BetterChatSettings.ready.then(function () {
   function sendBeat(channelSlug, event) {
     const messagesNow = session.liveMessages();
     const body = JSON.stringify({
-      tab: tabId(),
+      tab: tabId(channelSlug),
       channel: channelSlug,
       event,
       messages: messagesNow - messagesAtLastBeat,

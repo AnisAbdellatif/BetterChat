@@ -263,6 +263,8 @@
 
   const MAX_CACHE_ENTRIES = 200;
 
+  const userCardKey = (channelSlug, username) => `user:${channelSlug}:${username}`.toLowerCase();
+
   // A gifting leaderboard, {week, month, all} of [{username, amount}] with the
   // biggest first, from `keys` naming each period's list in Kick's answer. A
   // period the channel has switched off is left out, and a board nobody is on
@@ -402,11 +404,14 @@
       return parseBoard(raw, { week: 'kicks_gifts_week', month: 'kicks_gifts_month', all: 'kicks_gifts_lifetime' });
     }
 
+    forgetUserCard(channelSlug, username) {
+      this.cache.delete(userCardKey(channelSlug, username));
+    }
+
     userCard(channelSlug, username) {
       channelSlug = String(channelSlug || '').trim().toLowerCase();
       username = String(username || '').trim();
-      const key = `user:${channelSlug}:${username.toLowerCase()}`;
-      return this.cached(key, 3 * 60000, async () => {
+      return this.cached(userCardKey(channelSlug, username), 3 * 60000, async () => {
         const user = await this.get(`/channels/${encodeURIComponent(channelSlug)}/users/${encodeURIComponent(username)}`);
         let own = {};
         try {
@@ -515,7 +520,6 @@
       }
       this.ws = ws;
       ws.onopen = () => {
-        this.backoffMs = 1000;
         this.armPing();
         if (this.o.onSocket) this.o.onSocket(true);
       };
@@ -614,6 +618,8 @@
 
       switch (name) {
         case 'relay:subscribed':
+          // Here and not on open: a full relay accepts the socket, then closes it.
+          this.backoffMs = 1000;
           this.setSubscribed(true);
           return;
         case 'relay:unsubscribed':

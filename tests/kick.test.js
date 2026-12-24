@@ -240,6 +240,31 @@ test('FeedRelay: asks the relay for the chat and routes its frames', () => {
   relay.clearTimers();
 });
 
+test('FeedRelay: a relay that accepts and then closes is asked less and less often', () => {
+  const waits = [];
+  let retry;
+  let ws;
+  const relay = new FeedRelay({
+    url: 'wss://relay.test/realtime', chatroomId: 5, onMessage() {}, onEvent() {},
+    WebSocket: class { constructor() { ws = this; } close() {} },
+    setTimeout: (fn, ms) => { retry = fn; waits.push(ms); return 1; },
+    clearTimeout() {},
+  });
+  const refused = (subscribed) => {
+    ws.onopen();
+    if (subscribed) ws.onmessage({ data: JSON.stringify({ event: 'relay:subscribed' }) });
+    waits.length = 0; // the keepalive's
+    ws.onclose({ code: 1013 });
+    const [ms] = waits;
+    retry();
+    return ms;
+  };
+  relay.connect();
+  assert.deepEqual([refused(), refused(), refused()], [1000, 2000, 4000]);
+  assert.equal(refused(true), 1000, 'a chat that was up starts over');
+  relay.close();
+});
+
 test('FeedRelay: without a channel id, only the chatroom is asked for', () => {
   const relay = new FeedRelay({ url: 'wss://relay.test/realtime?x=1', chatroomId: 5, onMessage() {}, onEvent() {} });
   assert.equal(relay.url(), 'wss://relay.test/realtime?x=1&chatroom=5');

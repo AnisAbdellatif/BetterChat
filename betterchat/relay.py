@@ -40,6 +40,7 @@ import logging
 import random
 import time
 import uuid
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -174,6 +175,10 @@ class KickUpstream:
                         on_subscribed(False)
                     elif kind == "subscribe_failed":
                         log.warning("Kick refused %s: %s", a["channel"], a["message"])
+                        if a["channel"] == channels[0]:
+                            # No chat without this one, and the session does not
+                            # ask again: reconnect, with the feed's backoff.
+                            return {"code": 0, "reason": "Kick refused the chat feed", "terminal": False, "retry_after_ms": 0}
                     elif kind == "event":
                         on_event(a["channel"], a["name"], a["data"])
                 return None
@@ -211,6 +216,8 @@ class Feed:
         self.subscribed = False
         self.task: asyncio.Task | None = None
         self.linger: asyncio.TimerHandle | None = None
+        self.addresses: Counter[str] = Counter()  # viewers per address
+        self.held_by = ""  # while lingering: the address still counted for it
 
     def start(self) -> None:
         self.task = asyncio.create_task(self._run(), name=f"relay:{self.key}")
@@ -226,6 +233,11 @@ class Feed:
                 while not queue.empty():
                     queue.get_nowait()
                 queue.put_nowait(None)
+
+    def release(self, address: str) -> None:
+        self.addresses[address] -= 1
+        if not self.addresses[address]:
+            del self.addresses[address]
 
     def _set_subscribed(self, ok: bool) -> None:
         if self.subscribed == ok:
@@ -288,7 +300,9 @@ class Relay:
         self,
         upstream: Upstream | None = None,
         max_feeds: int = 500,
-        max_clients: int = 5000,
+        max_clients: int = 1000,
+        max_per_address: int = 50,
+        max_chats_per_address: int = 20,
         *,
         backoff: Callable[[], "kicksdk.realtime.Backoff"] | None = None,
         random: Callable[[], float] = random.random,
@@ -304,12 +318,26 @@ class Relay:
         self.sleep = sleep or asyncio.sleep
         self.max_feeds = max_feeds
         self.max_clients = max_clients
+        self.max_per_address = max_per_address
+        self.max_chats_per_address = max_chats_per_address
         self.feeds: dict[tuple[int, int | None], Feed] = {}
         self.clients = 0
 
-    def join(self, chatroom_id: int, channel_id: int | None) -> tuple[Feed, asyncio.Queue] | None:
+    def join(
+        self, chatroom_id: int, channel_id: int | None, address: str = ""
+    ) -> tuple[Feed, asyncio.Queue] | None:
         key = (chatroom_id, channel_id)
         feed = self.feeds.get(key)
+        # What the address has open: its viewers, and the lingering feeds it
+        # was the last to leave. Those still fill max_feeds, so hopping between
+        # chats must not get one address more of them than staying does. Coming
+        # back to one of them (a reload) takes its place, not another.
+        back = feed is not None and feed.linger is not None and feed.held_by == address
+        mine = [f for f in self.feeds.values() if address in f.addresses and not (back and f is feed)]
+        if sum(f.addresses[address] for f in mine) >= self.max_per_address:
+            return None
+        if feed not in mine and len(mine) >= self.max_chats_per_address:
+            return None
         if self.clients >= self.max_clients or (feed is None and len(self.feeds) >= self.max_feeds):
             return None
         if feed is None:
@@ -318,6 +346,8 @@ class Relay:
         if feed.linger:
             feed.linger.cancel()
             feed.linger = None
+            feed.release(feed.held_by)
+        feed.addresses[address] += 1
         queue: asyncio.Queue = asyncio.Queue(CLIENT_QUEUE)
         queue.put_nowait(frame("relay:connected"))
         if feed.subscribed:
@@ -326,14 +356,18 @@ class Relay:
         self.clients += 1
         return feed, queue
 
-    def leave(self, feed: Feed, queue: asyncio.Queue) -> None:
+    def leave(self, feed: Feed, queue: asyncio.Queue, address: str = "") -> None:
         self.clients -= 1
         feed.clients.discard(queue)
         if not feed.clients and self.feeds.get(feed.key) is feed and not feed.linger:
+            feed.held_by = address
             feed.linger = asyncio.get_running_loop().call_later(LINGER_SEC, self._retire, feed)
+        else:
+            feed.release(address)
 
     def _retire(self, feed: Feed) -> None:
         feed.linger = None
+        feed.release(feed.held_by)
         if feed.clients or self.feeds.get(feed.key) is not feed:
             return
         del self.feeds[feed.key]

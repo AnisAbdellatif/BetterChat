@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import os
 import re
@@ -62,6 +63,26 @@ def test_beat_rejects_garbage(client):
         == 400
     )
     assert client.post("/api/beat", content="x" * 2000).status_code == 413
+
+
+def test_beat_stops_reading_an_oversized_body():
+    app = create_app(Stats(path=None), sample_loop=False)
+    reads = 0
+
+    async def receive():
+        nonlocal reads
+        reads += 1
+        return {"type": "http.request", "body": b"x" * 1000, "more_body": reads < 100}
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/api/beat", "query_string": b"", "headers": []}
+    asyncio.run(app(scope, receive, send))
+    assert sent[0]["status"] == 413
+    assert reads == 2
 
 
 def test_admin_requires_credentials(client):
