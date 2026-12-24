@@ -363,6 +363,21 @@ def create_app(
             build_memo.update(signature=signature, hash=digest.hexdigest()[:16])
         return build_memo["hash"]
 
+    # The page asks for its scripts by build (/app.js?v=<hash>). Cloudflare
+    # turns their must-revalidate into hours of max-age, and a page running a
+    # script the browser kept from the last build breaks wherever the two
+    # changed together. The page itself is no-cache, so it always names the
+    # scripts it was deployed with.
+    page_memo: dict = {"build": None, "html": ""}
+
+    def chat_page() -> str:
+        build = site_build()
+        if page_memo["build"] != build:
+            html = index.read_text(encoding="utf-8")
+            html = re.sub(r'(<script src="/[^"?]+\.js)"', rf'\1?v={build}"', html)
+            page_memo.update(build=build, html=html)
+        return page_memo["html"]
+
     @app.get("/sw.js")
     async def service_worker() -> Response:
         if not sw_script.is_file():
@@ -402,18 +417,17 @@ def create_app(
         )
 
     @app.get("/{path:path}")
-    async def site_file(path: str) -> FileResponse:
-        # Real files as-is, never cached for long (no build step means the
-        # names never change); anything else is the chat page, which reads
-        # the channel from the URL (/somechannel).
+    async def site_file(path: str) -> Response:
+        # Real files as-is, to be revalidated each time; anything else is the
+        # chat page, which reads the channel from the URL (/somechannel).
         candidate = (site / path).resolve() if path else index
-        if candidate.is_file() and site in candidate.parents:
+        if candidate != index and candidate.is_file() and site in candidate.parents:
             return FileResponse(
                 candidate,
                 headers={"Cache-Control": "public, max-age=0, must-revalidate", **frame_headers},
             )
-        return FileResponse(
-            index, media_type="text/html", headers={"Cache-Control": "no-cache", **frame_headers}
+        return Response(
+            chat_page(), media_type="text/html", headers={"Cache-Control": "no-cache", **frame_headers}
         )
 
     return app
