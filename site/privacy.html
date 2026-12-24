@@ -35,7 +35,7 @@
 <body>
 <main>
   <h1>Privacy Policy</h1>
-  <p class="updated">BetterChat &middot; last updated 23 December 2026</p>
+  <p class="updated">BetterChat &middot; last updated 24 December 2026</p>
 
   <p>This policy covers the BetterChat website at <code>betterchat.tech</code> and the
   &ldquo;KickPlus&rdquo; browser extension. Both are run by one independent
@@ -98,10 +98,12 @@
 
   <h2>What BetterChat sends to us</h2>
   <p>From the extension, only the live chart&rsquo;s requests to KickTracker described
-  above, and only while the chart is on and set to read from KickTracker.</p>
+  above, and only while the chart is on and set to read from KickTracker. The BetterChat
+  page it shows also asks us for the channel&rsquo;s <a href="#boards">top Kicks
+  senders</a>.</p>
   <p>From the BetterChat page opened on its own, the live chat comes through us (see
-  <a href="#relay">The live chat feed</a>). Apart from that, nothing at all, unless you
-  agree to the viewer count. You are asked once, on your
+  <a href="#relay">The live chat feed</a>), and so do the top Kicks senders. Apart from
+  that, nothing at all, unless you agree to the viewer count. You are asked once, on your
   first visit, and nothing is sent before you answer. Declining is a normal answer and
   the chat works exactly the same either way. You can change your mind at any time
   under <em>Overlay &amp; sharing</em> in the settings.</p>
@@ -133,13 +135,21 @@
   from using up every connection, the server counts how many are open from each IP
   address, in memory only, and drops the count within a minute of the last one closing.
   Inside the KickPlus extension this does not happen: the extension connects to Kick
-  from the kick.com tab and hands the chat to the page itself, so nothing goes through us.</p>
+  from the kick.com tab and hands the chat to the page itself, so the chat does
+  not go through us.</p>
+
+  <p id="boards"><strong>Top gifters.</strong> Kick only lets kick.com itself read who
+  sent a channel the most Kicks, so the page asks our server, which asks Kick and passes
+  the answer on. The request, repeated every two minutes, names the channel and nothing
+  else: no id, nothing from your Kick account. The answer is public and is kept in memory
+  for about a minute. Switch <em>Show top gifters above the chat</em> off in the settings
+  and it is never asked for.</p>
 
   <h2>What your browser contacts directly</h2>
   <p>BetterChat shows Kick chat by talking to Kick from your own browser, the way a
   kick.com tab does. Your browser connects directly to Kick to:</p>
   <ul>
-    <li>look up the channel and its recent messages;</li>
+    <li>look up the channel, its recent messages and its top sub gifters;</li>
     <li>inside the KickPlus extension, hold a live connection to Kick&rsquo;s chat feed
       from the kick.com tab;</li>
     <li>load emote images, badges and profile pictures.</li>

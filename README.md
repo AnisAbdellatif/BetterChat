@@ -74,6 +74,10 @@ pyproject.toml, uv.lock, Dockerfile, docker-compose.yml, .env.example
   on its own. Turn on "start collapsed" and it goes the other way - a pin
   arrives collapsed to that button and only opens when you say so, on
   reconnects included.
+- Top gifters above the chat: who gifted the most subs and sent the most Kicks,
+  this week, this month and all time, refreshed every two minutes. Collapsed
+  it is one line with the leaders; clicking it opens the full list. Not shown
+  in overlay mode, or for a channel nobody has gifted to.
 - Click any username for a user card: avatar, follower count, joined /
   followed / subscribed-for dates, badges, and the messages seen from them
   this session. Works on the message author, `@mentions` inside a message,
@@ -137,7 +141,8 @@ pyproject.toml, uv.lock, Dockerfile, docker-compose.yml, .env.example
   gift / Kicks / channel-point / host events to show, and whether a pinned
   message starts collapsed. Subs, gifted subs, Kicks, channel-point redemptions
   and hosts are drawn as cards rather than lines - who did what, and the number
-  or reward that matters underneath.
+  or reward that matters underneath. The top gifters panel is switched off or
+  collapsed here too.
   The moderation controls themselves are not a setting: they appear when Kick
   says the signed-in account can moderate the channel, and not otherwise.
 - Overlay & sharing: fade-out time for the OBS overlay, copy an overlay or
@@ -259,6 +264,10 @@ the KickPlus extension's moderation and replies.
   `RELAY_MAX_FEEDS` and `RELAY_MAX_CLIENTS` (`/health` reports both counts),
   and per IP address by `RELAY_MAX_PER_ADDRESS` and
   `RELAY_MAX_CHATS_PER_ADDRESS`.
+- `betterchat/kicks.py` - `/api/kicks/<channel id>`: Kick's Kicks leaderboards,
+  which Kick lets only kick.com read. One request to Kick per channel per
+  minute, however many viewers ask. The gifted-subs board has no such limit and
+  is read straight from Kick.
 - `betterchat/main.py` - serves `site/` (every unknown path is the chat
   page, real files as-is), takes heartbeats, serves the board, and answers
   `/privacy` with `site/privacy.html`. That route is registered before the

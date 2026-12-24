@@ -121,6 +121,9 @@
     'showPinned',
     // Pinned messages arrive collapsed, and only open when the viewer says so.
     'collapsePinned',
+    // The top gifters above the chat, and whether only their one-line summary
+    // is shown. The panel's own button flips the second.
+    'showLeaderboard', 'collapseLeaderboard',
     'showSubs', 'showGifts', 'showKicks', 'showRewards', 'showHosts',
   ]);
   const NUMBER_RANGES = Object.freeze({

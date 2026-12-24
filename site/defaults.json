@@ -38,6 +38,8 @@
   "showModeration": true,
   "showPinned": true,
   "collapsePinned": false,
+  "showLeaderboard": true,
+  "collapseLeaderboard": true,
   "showSubs": true,
   "showGifts": true,
   "showKicks": true,
